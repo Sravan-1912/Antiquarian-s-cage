@@ -1,6 +1,6 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileCode2, Play, Plus, Rocket, Trash2 } from 'lucide-react'
+import { FileCode2, Play, Plus, Rocket, Trash2, Upload } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, PageHeader, Select, Spinner, Table, Td, Th } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { api, describeError } from '@/services/api'
@@ -29,11 +29,11 @@ const RUN_TONE: Record<string, 'success' | 'danger' | 'warning' | 'neutral'> = {
 type Draft = { name: string; description: string; interpreter: string; content: string; timeout_seconds: number }
 const empty: Draft = { name: '', description: '', interpreter: 'powershell', content: '', timeout_seconds: 300 }
 
-function ScriptDialog({ open, onClose, editing }: { open: boolean; onClose: () => void; editing: Script | null }) {
+function ScriptDialog({ open, onClose, editing, seed }: { open: boolean; onClose: () => void; editing: Script | null; seed?: Draft | null }) {
   const qc = useQueryClient()
   const [d, setD] = useState<Draft>(editing
     ? { name: editing.name, description: editing.description, interpreter: editing.interpreter, content: editing.content, timeout_seconds: editing.timeout_seconds }
-    : empty)
+    : (seed ?? empty))
   const save = useMutation({
     mutationFn: () => editing ? api.put(`/scripts/${editing.id}`, d) : api.post('/scripts', d),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['scripts'] }); onClose() },
@@ -152,22 +152,47 @@ export function ScriptsPage() {
   const q = useQuery({ queryKey: ['scripts'], queryFn: () => api.get<ScriptSummary[]>('/scripts') })
   const [editing, setEditing] = useState<Script | null>(null)
   const [dialog, setDialog] = useState(false)
+  const [seed, setSeed] = useState<Draft | null>(null)
   const [deploy, setDeploy] = useState<ScriptSummary | null>(null)
   const [runs, setRuns] = useState<ScriptSummary | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const del = useMutation({
     mutationFn: (id: string) => api.del(`/scripts/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['scripts'] }),
   })
-  const openEdit = async (s: ScriptSummary) => { setEditing(await api.get<Script>(`/scripts/${s.id}`)); setDialog(true) }
+  const openEdit = async (s: ScriptSummary) => { setSeed(null); setEditing(await api.get<Script>(`/scripts/${s.id}`)); setDialog(true) }
+  const openNew = () => { setSeed(null); setEditing(null); setDialog(true) }
+
+  // Import: read a script file, infer interpreter + name, and open the New-script form pre-filled for review.
+  const EXT: Record<string, string> = { ps1: 'powershell', psm1: 'powershell', bat: 'cmd', cmd: 'cmd', sh: 'bash', bash: 'bash' }
+  const importFile = (file: File) => {
+    const r = new FileReader()
+    r.onload = () => {
+      let content = String(r.result ?? '').replace(/\r\n/g, '\n')
+      if (content.length > 65536) content = content.slice(0, 65536)
+      const dot = file.name.lastIndexOf('.')
+      const ext = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : ''
+      const name = ((dot >= 0 ? file.name.slice(0, dot) : file.name) || 'Imported script').slice(0, 128)
+      setEditing(null)
+      setSeed({ name, description: '', interpreter: EXT[ext] ?? 'powershell', content, timeout_seconds: 300 })
+      setDialog(true)
+    }
+    r.readAsText(file)
+  }
   const scripts = q.data ?? []
   return (
     <div className="animate-fade-in space-y-4">
+      <input ref={fileRef} type="file" accept=".ps1,.psm1,.bat,.cmd,.sh,.bash,.txt" className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) importFile(f); e.target.value = '' }} />
       <PageHeader title="Scripts" description="A library of reusable scripts you can deploy to endpoints. Each run is signed, audited, and its output captured — gated on the live-response (devices:shell) permission."
-        actions={<Button onClick={() => { setEditing(null); setDialog(true) }}><Plus />New script</Button>} />
+        actions={<div className="flex gap-2">
+          <Button variant="outline" onClick={() => fileRef.current?.click()} title="Import a .ps1 / .bat / .sh file"><Upload />Import</Button>
+          <Button onClick={openNew}><Plus />New script</Button>
+        </div>} />
       <Card>
         <CardHeader title="Library" description="PowerShell, cmd or bash scripts available to deploy." />
         {q.isLoading ? <div className="grid h-40 place-items-center"><Spinner /></div>
-          : scripts.length === 0 ? <EmptyState icon={FileCode2} title="No scripts yet" description="Create a script to deploy it across your fleet." action={<Button size="sm" onClick={() => { setEditing(null); setDialog(true) }}><Plus />New script</Button>} />
+          : scripts.length === 0 ? <EmptyState icon={FileCode2} title="No scripts yet" description="Create a script, or import one from a file, to deploy it across your fleet." action={<div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => fileRef.current?.click()}><Upload />Import</Button><Button size="sm" onClick={openNew}><Plus />New script</Button></div>} />
             : (
               <Table>
                 <thead><tr><Th>Name</Th><Th>Interpreter</Th><Th>Updated</Th><Th className="text-right">Actions</Th></tr></thead>
@@ -189,7 +214,7 @@ export function ScriptsPage() {
               </Table>
             )}
       </Card>
-      {dialog && <ScriptDialog open={dialog} editing={editing} onClose={() => setDialog(false)} />}
+      {dialog && <ScriptDialog open={dialog} editing={editing} seed={seed} onClose={() => setDialog(false)} />}
       {deploy && <DeployDialog script={deploy} onClose={() => setDeploy(null)} />}
       {runs && <RunsDialog script={runs} onClose={() => setRuns(null)} />}
     </div>
