@@ -107,7 +107,7 @@ def resolve_and_store(db: Session, device: Device, aps: list[dict], ip: str | No
     row.source = source
     row.latitude, row.longitude, row.accuracy_m = lat, lon, accuracy_m
     row.city, row.region, row.country = city, region, country
-    row.ip = ip
+    row.ip = str(ip)[:64] if ip else None  # X-Forwarded-For may be a proxy chain; never overflow ip String(64)
     row.ap_count = len(aps)
     row.resolved_at = utcnow()
     db.commit()

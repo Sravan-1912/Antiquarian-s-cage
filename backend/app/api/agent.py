@@ -5,6 +5,7 @@ production additionally a verified client certificate forwarded by the mTLS prox
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import TypeVar
 
 from cryptography import x509
@@ -30,6 +31,7 @@ from app.services import devices
 from app.services.devices import DeviceError
 
 router = APIRouter(prefix="/agent/v1", tags=["agent"])
+log = logging.getLogger("cage.agent_api")
 M = TypeVar("M", bound=BaseModel)
 
 
@@ -131,10 +133,17 @@ def telemetry(ctx: AgentContext = Depends(agent_auth), db: Session = Depends(get
 
 @router.post("/location", status_code=202)
 def location(ctx: AgentContext = Depends(agent_auth), db: Session = Depends(get_db)):
-    """Resolve the endpoint's position from its reported Wi-Fi access points (or IP fallback). Agent-signed."""
+    """Resolve the endpoint's position from its reported Wi-Fi access points (or IP fallback). Agent-signed.
+
+    Best-effort: geolocation must NEVER fail the agent's check-in. A 500 here makes the agent retry and stall its
+    whole heartbeat/job-poll cycle (it goes offline), so any error is logged and swallowed — we still return 202."""
     from app.services import geolocation
     req = _parse(s.LocationRequest, ctx.body)
-    geolocation.resolve_and_store(db, ctx.device, [ap.model_dump() for ap in req.wifi_access_points], ctx.ip)
+    try:
+        geolocation.resolve_and_store(db, ctx.device, [ap.model_dump() for ap in req.wifi_access_points], ctx.ip)
+    except Exception:  # noqa: BLE001 — telemetry is best-effort; never 500 the agent's check-in
+        db.rollback()
+        log.exception("location ingest failed for device %s; ignored", ctx.device.id)
     return {"accepted": True}
 
 
