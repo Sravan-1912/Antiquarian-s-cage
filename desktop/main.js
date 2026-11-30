@@ -25,6 +25,10 @@ const E2E_MAGIC = Buffer.from("CAGEE2E1");
 const E2E_PROTO = Buffer.from("cage-rdp-e2e-v1");
 const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex"); // DER SPKI header for an X25519 public key
 
+// Electron's Node is built against BoringSSL, which does not register "chacha20-poly1305" as a named
+// EVP_CIPHER — createCipheriv throws "Unknown cipher" there. Detect this once so the RDP tunnel can fall
+// back to plaintext-over-WSS (the relay link is still TLS to the backend) instead of crashing the process.
+const E2E_CIPHER_OK = (() => { try { return crypto.getCiphers().includes("chacha20-poly1305"); } catch (_) { return false; } })();
 function x25519Raw(pub) { const der = pub.export({ type: "spki", format: "der" }); return der.subarray(der.length - 32); }
 function importX25519(raw) {
   return crypto.createPublicKey({ key: Buffer.concat([X25519_SPKI_PREFIX, raw]), format: "der", type: "spki" });
@@ -63,7 +67,7 @@ function startRdpTunnel({ sessionId, token, tunnelPath, endpointPublicKey }) {
     const server = net.createServer((socket) => {
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "nodebuffer";
-      const e2e = !!endpointPublicKey;
+      const e2e = !!endpointPublicKey && E2E_CIPHER_OK;  // fall back to plaintext-over-WSS when BoringSSL lacks the cipher
       const queue = [];
       let wsOpen = false, sess = null, hs = null, epkO = null, hsDone = !e2e;
       const flush = () => { for (const d of queue) sendUp(d); queue.length = 0; };
