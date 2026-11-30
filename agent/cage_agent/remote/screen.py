@@ -180,6 +180,41 @@ async def _screen_bridge(ws, stop) -> None:
         cap.close()
 
 
+_desktop_tls = threading.local()
+
+
+def _bind_input_desktop() -> None:
+    """Bind the CURRENT thread to the active input desktop (Winsta0\\Default, or the live secure/switched desktop).
+
+    The agent runs as an elevated, HIDDEN scheduled task, which Windows often places on a non-interactive desktop
+    inside the user's session. mss then captures a BLACK frame and SendInput goes nowhere. Re-attaching the calling
+    thread to the input desktop before each grab/inject fixes that, and because it re-reads the input desktop every
+    time it also follows lock/unlock and the UAC secure desktop. No-op off Windows; best-effort (never raises)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        u.OpenInputDesktop.restype = ctypes.c_void_p          # HDESK is pointer-sized — must not be truncated on x64
+        u.OpenInputDesktop.argtypes = [ctypes.c_uint, ctypes.c_bool, ctypes.c_uint]
+        u.SetThreadDesktop.argtypes = [ctypes.c_void_p]
+        u.SetThreadDesktop.restype = ctypes.c_bool
+        u.CloseDesktop.argtypes = [ctypes.c_void_p]
+        GENERIC_ALL = 0x10000000
+        hdesk = u.OpenInputDesktop(0, False, GENERIC_ALL)
+        if not hdesk:
+            return
+        if u.SetThreadDesktop(hdesk):
+            prev = getattr(_desktop_tls, "hdesk", None)
+            if prev and prev != hdesk:
+                u.CloseDesktop(prev)  # the previous desktop is detached now; close it to avoid a per-switch handle leak
+            _desktop_tls.hdesk = hdesk
+        else:
+            u.CloseDesktop(hdesk)
+    except Exception as exc:  # noqa: BLE001 — desktop binding is best-effort; a failure just means a possibly-black frame
+        log.debug("input-desktop bind failed: %s", exc)
+
+
 class _Capturer:
     """Grabs the primary monitor with mss, scales it down and JPEG-encodes it with Pillow."""
 
@@ -196,8 +231,13 @@ class _Capturer:
     def grab_jpeg(self) -> bytes | None:
         try:
             from io import BytesIO
+            import mss
             from PIL import Image
-            shot = self._sct.grab(self._mon)
+            _bind_input_desktop()  # bind THIS worker thread to the live desktop, else the grab is black
+            # Fresh mss on the now-bound thread: mss caches its device context per thread/desktop, so a fresh one
+            # guarantees the DC is on the current input desktop (and keeps following lock/unlock + UAC switches).
+            with mss.mss() as sct:
+                shot = sct.grab(self._mon)
             img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
             if (self.out_w, self.out_h) != shot.size:
                 img = img.resize((self.out_w, self.out_h), Image.BILINEAR)
@@ -226,6 +266,7 @@ class _Injector:
         if not _IS_WIN:
             return  # input injection on Linux (X11) is a future enhancement; frames still stream
         try:
+            _bind_input_desktop()  # SendInput targets the calling thread's desktop; bind to the live input desktop
             t = ev.get("t")
             if t == "m":
                 self._mouse(ev)
