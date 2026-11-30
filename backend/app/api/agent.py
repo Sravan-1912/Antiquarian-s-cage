@@ -137,13 +137,18 @@ def location(ctx: AgentContext = Depends(agent_auth), db: Session = Depends(get_
 
     Best-effort: geolocation must NEVER fail the agent's check-in. A 500 here makes the agent retry and stall its
     whole heartbeat/job-poll cycle (it goes offline), so any error is logged and swallowed — we still return 202."""
-    from app.services import geolocation
-    req = _parse(s.LocationRequest, ctx.body)
     try:
+        from app.services import geolocation
+        req = _parse(s.LocationRequest, ctx.body)
         geolocation.resolve_and_store(db, ctx.device, [ap.model_dump() for ap in req.wifi_access_points], ctx.ip)
-    except Exception:  # noqa: BLE001 — telemetry is best-effort; never 500 the agent's check-in
-        db.rollback()
-        log.exception("location ingest failed for device %s; ignored", ctx.device.id)
+    except HTTPException:
+        raise  # a genuinely malformed body is still a 422
+    except Exception:  # noqa: BLE001 — telemetry is best-effort; this endpoint must NEVER return 500
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001 — a dead free-tier Postgres connection can make rollback throw too
+            pass
+        log.exception("location ingest failed; ignored")
     return {"accepted": True}
 
 
