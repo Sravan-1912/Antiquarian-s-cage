@@ -23,7 +23,10 @@ export function ScreenViewer({ sessionId, hostname, onClose }: { sessionId: stri
     let ws: WebSocket | null = null
     let lastMove = 0
 
-    const send = (obj: unknown) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)) }
+    // The backend relay is binary-only (receive_bytes/send_bytes) — a TEXT frame is dropped, which would let frames
+    // through (binary) but silently discard input. Send input as a BINARY frame, like ShellTerminal does.
+    const enc = new TextEncoder()
+    const send = (obj: unknown) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(enc.encode(JSON.stringify(obj))) }
 
     const run = async () => {
       try {
