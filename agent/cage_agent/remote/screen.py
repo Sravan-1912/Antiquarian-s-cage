@@ -78,6 +78,7 @@ class ScreenManager:
                 self.report(job_id, {"status": "needs_attention", "detail": "No active graphical desktop session; the "
                                      "mandatory banner cannot be shown, so remote screen was refused."})
                 return
+            _si.set_x11_env(gui[1], gui[2])  # DISPLAY, XAUTHORITY — so input injection reaches the user's X session
             banner_cmd = _linux_banner_cmd(p, gui)
         try:
             ind = subprocess.Popen(banner_cmd, stdout=subprocess.PIPE, text=True)
@@ -263,10 +264,9 @@ class _Injector:
         self.h = cap.screen_h
 
     def handle(self, ev: dict) -> None:
-        if not _IS_WIN:
-            return  # input injection on Linux (X11) is a future enhancement; frames still stream
         try:
-            _bind_input_desktop()  # SendInput targets the calling thread's desktop; bind to the live input desktop
+            if _IS_WIN:
+                _bind_input_desktop()  # SendInput targets the calling thread's desktop; bind to the live input desktop
             t = ev.get("t")
             if t == "m":
                 self._mouse(ev)
@@ -290,11 +290,14 @@ class _Injector:
     def _key(self, ev: dict) -> None:
         code = str(ev.get("code") or "")
         down = ev.get("e") != "up"
+        ch = ev.get("key") or ""
+        if not _IS_WIN:
+            _si.key_x11(code, ch if isinstance(ch, str) else "", down)  # Linux X11 path (keysym / char fallback)
+            return
         vk = _VK.get(code)
         if vk is not None:
             _si.key_vk(vk, down)
             return
         # printable single character with no mapped code → type it as a Unicode keystroke (on key-down only)
-        ch = ev.get("key") or ""
         if down and isinstance(ch, str) and len(ch) == 1 and ch.isprintable():
             _si.key_unicode(ch)
