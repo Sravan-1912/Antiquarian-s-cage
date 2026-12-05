@@ -34,6 +34,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"  # app is single-origin; block cross-origin reads
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
             if not request.url.path.startswith("/api/docs"):
