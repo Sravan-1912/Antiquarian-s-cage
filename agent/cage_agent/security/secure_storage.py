@@ -92,6 +92,18 @@ else:
                     return mid.encode()
             except OSError:
                 continue
+        if sys.platform == "darwin":
+            # macOS has no machine-id; the hardware UUID (IOPlatformUUID) is stable per-Mac and not world-secret.
+            try:
+                import subprocess
+                out = subprocess.run(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                                     capture_output=True, text=True, timeout=10).stdout
+                import re as _re
+                m = _re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', out)
+                if m:
+                    return m.group(1).encode()
+            except (OSError, subprocess.SubprocessError):
+                pass
         # Last resort: derive from hostname + a root-only path's identity. Weaker, but never world-readable material.
         import socket
         return (socket.gethostname() + "|" + str(os.stat("/").st_ino)).encode()

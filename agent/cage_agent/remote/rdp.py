@@ -32,6 +32,7 @@ from cage_agent.remote.assist import _helper_cmd as _assist_helper_cmd, _interac
 log = logging.getLogger("cage_agent.rdp")
 LOCAL_RDP = ("127.0.0.1", 3389)
 _IS_WIN = sys.platform == "win32"
+_IS_MAC = sys.platform == "darwin"
 # An E2E-capable operator sends this magic + its X25519 public key as its first frame; a plaintext operator sends raw
 # RDP bytes (which begin 0x03 0x00 — a TPKT header — never this magic), so the two are unambiguous and plaintext still
 # works unchanged. See remote/e2e.py.
@@ -70,6 +71,61 @@ def _linux_banner_cmd(p: dict, gui: tuple[str, str, str]) -> list[str]:
     # The agent runs as root; launch the banner as the logged-in desktop user, into their display.
     user, display, xauth = gui
     return ["sudo", "-u", user, "env", f"DISPLAY={display}", f"XAUTHORITY={xauth}", *_banner_cmd(p)]
+
+
+# ----------------------------------------------------------------------------------------------- macOS helpers
+def _macos_console_user() -> tuple[str, int] | None:
+    """(username, uid) of the user owning the console / Aqua session, or None when nobody is logged in at the GUI
+    (login window, fast-user-switching gap, or a headless box). Used to decide, fail-closed, whether a banner/worker
+    can be shown — the macOS equivalent of the Windows session-0 and Linux no-graphical-session checks."""
+    import pwd
+    name = None
+    try:
+        out = subprocess.run(["/usr/sbin/scutil"], input="show State:/Users/ConsoleUser\n",
+                             capture_output=True, text=True, timeout=10).stdout
+        for line in out.splitlines():
+            s = line.strip()
+            if s.startswith("Name :") or s.startswith("Name:"):
+                name = s.split(":", 1)[1].strip()
+                break
+    except (OSError, subprocess.SubprocessError):
+        name = None
+    if not name or name in ("loginwindow", "_mbsetupuser", "root"):
+        try:  # fall back to the owner of /dev/console
+            import os
+            name = pwd.getpwuid(os.stat("/dev/console").st_uid).pw_name
+        except Exception:  # noqa: BLE001
+            return None
+    if not name or name in ("loginwindow", "_mbsetupuser", "root"):
+        return None
+    try:
+        return name, pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return None
+
+
+def _agent_invocation() -> list[str]:
+    """How to re-invoke this agent for a sub-command: the frozen binary itself, or `python -m cage_agent` in dev."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, "-m", "cage_agent"]
+
+
+def _mac_asuser_argv(user: str, uid: int, inner: list[str]) -> list[str]:
+    """Run `cage-agent <inner...>` as the logged-in GUI user, bootstrapped into that user's Aqua session so Quartz /
+    CoreGraphics (screen capture + input injection) and the Tk banner work. The agent runs as root, so `sudo -u`
+    needs no password."""
+    return ["/bin/launchctl", "asuser", str(uid), "/usr/bin/sudo", "-u", user, *_agent_invocation(), *inner]
+
+
+def _mac_banner_argv(p: dict, who: tuple[str, int], kind: str) -> list[str]:
+    """launchctl-asuser argv that shows the mandatory session banner in the console user's session (used by the
+    live-response shell on macOS; remote screen uses a full worker instead)."""
+    user, uid = who
+    return _mac_asuser_argv(user, uid, ["session-helper", "indicator",
+                                        "--requester", str(p.get("requested_by", "IT administrator")),
+                                        "--reason", str(p.get("reason", "")), "--minutes", str(p["max_minutes"]),
+                                        "--kind", kind])
 
 
 # --------------------------------------------------------------------------------------- relay tunnel
@@ -234,6 +290,12 @@ class RdpManager:
 
     def _start(self, env: dict) -> None:
         p, job_id, sid = env["parameters"], env["job_id"], env["parameters"]["session_id"]
+        if _IS_MAC:
+            # macOS has no RDP host (Apple Remote Desktop / VNC is a different, GUI-gated stack). Use the cross-platform
+            # Remote Screen feature instead, which works on macOS via the console-user worker.
+            self.report(job_id, {"status": "needs_attention", "detail": "Remote Desktop (RDP) is not available on "
+                                 "macOS. Use Remote screen to view and control this Mac."})
+            return
         # Decide how to show the mandatory banner, per platform. RDP is refused if it cannot be shown (fail closed).
         if _IS_WIN:
             if not _interactive():

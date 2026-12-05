@@ -30,9 +30,11 @@ from cage_agent.remote import winput as _si
 from cage_agent.remote.winput import VK as _VK
 from cage_agent.remote.assist import _helper_cmd as _assist_helper_cmd, _interactive
 from cage_agent.remote.rdp import _linux_banner_cmd, _linux_gui_session, _ws_url
+from cage_agent.remote.rdp import _macos_console_user, _mac_asuser_argv
 
 log = logging.getLogger("cage_agent.screen")
 _IS_WIN = sys.platform == "win32"
+_IS_MAC = sys.platform == "darwin"
 _MAX_W = 1366       # cap the streamed width to bound bandwidth; scaled proportionally
 _JPEG_QUALITY = 50
 _FPS = 8
@@ -64,6 +66,8 @@ class ScreenManager:
         threading.Thread(target=self._start, args=(env,), name=f"screen-{env['job_id'][:8]}", daemon=True).start()
 
     def _start(self, env: dict) -> None:
+        if _IS_MAC:
+            return self._start_macos(env)
         p, job_id, sid = env["parameters"], env["job_id"], env["parameters"]["session_id"]
         # Banner first — the screen is never shared without a visible indicator (fail-closed, same as RDP/shell/assist).
         if _IS_WIN:
@@ -103,6 +107,55 @@ class ScreenManager:
             return
         self.event(sid, "ended_by_user", "Banner closed on endpoint")
 
+    def _start_macos(self, env: dict) -> None:
+        """macOS: a root LaunchDaemon has no window-server connection, so capture (CGDisplay/mss) and injection
+        (CGEvent) must run inside the logged-in user's Aqua session. We launch a `remote-screen-worker` as that user
+        via `launchctl asuser`; the worker shows the mandatory banner AND runs the capture/inject tunnel, and prints
+        {"ended": ...} when it stops. The session token + server URL are handed over stdin (never argv/ps). Fail
+        closed when nobody is logged in at the GUI, exactly like the Windows session-0 and Linux no-GUI cases."""
+        import json as _json
+        p, job_id, sid = env["parameters"], env["job_id"], env["parameters"]["session_id"]
+        who = _macos_console_user()
+        if who is None:
+            self.report(job_id, {"status": "needs_attention", "detail": "No user is logged in at the macOS screen; the "
+                                 "mandatory banner cannot be shown, so remote screen was refused."})
+            return
+        user, uid = who
+        inner = ["remote-screen-worker", "--session", sid, "--requester", str(p.get("requested_by", "IT administrator")),
+                 "--reason", str(p.get("reason", "")), "--minutes", str(p["max_minutes"])]
+        worker_cmd = _mac_asuser_argv(user, uid, inner)
+        try:
+            ind = subprocess.Popen(worker_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                   start_new_session=True)
+        except OSError as exc:
+            self.report(job_id, {"status": "failed", "detail": f"Remote-screen worker could not start: {exc}"})
+            return
+        # Hand the secret (per-session relay token) + server details over stdin, not argv.
+        cfg = {"server_url": self.server_url, "ca_bundle": self.ca_bundle, "token": p.get("tunnel_token", "")}
+        try:
+            ind.stdin.write(_json.dumps(cfg) + "\n")
+            ind.stdin.flush()
+        except OSError as exc:
+            ind.terminate()
+            self.report(job_id, {"status": "failed", "detail": f"Could not hand off to the worker: {exc}"})
+            return
+        live = _Live(ind)
+        with self._lock:
+            self.live[sid] = live
+        self.report(job_id, {"status": "succeeded", "detail": "Remote screen active (relayed); view from the console"})
+        out = ind.stdout.read()  # blocks until the worker exits (banner End / timer, or admin end via stdin close)
+        live.stop.set()
+        with self._lock:
+            live = self.live.pop(sid, None)
+        if live and live.ended_by_admin:
+            return
+        try:
+            ended = _json.loads(out.strip().splitlines()[-1]).get("ended")
+        except (ValueError, IndexError):
+            ended = "user"
+        self.event(sid, "ended_by_user" if ended == "user" else "expired",
+                   "Banner closed on endpoint" if ended == "user" else "Session timer expired")
+
     def end(self, env: dict) -> None:
         sid = env["parameters"]["session_id"]
         with self._lock:
@@ -110,7 +163,10 @@ class ScreenManager:
             if live:
                 live.ended_by_admin = True
                 live.stop.set()
-                live.indicator.terminate()
+                if _IS_MAC:
+                    _close_worker(live.indicator)  # closing stdin tells the user-session worker to exit (banner + stream)
+                else:
+                    live.indicator.terminate()
         self.report(env["job_id"], {"status": "succeeded", "detail": "Remote screen ended"})
 
     def end_all(self) -> None:
@@ -119,8 +175,30 @@ class ScreenManager:
         for sid, live in sessions:
             live.ended_by_admin = True
             live.stop.set()
-            live.indicator.terminate()
+            if _IS_MAC:
+                _close_worker(live.indicator)
+            else:
+                live.indicator.terminate()
             self.event(sid, "terminated", "Agent stopping")
+
+
+def _close_worker(proc: subprocess.Popen) -> None:
+    """Tell the macOS user-session worker to exit: close its stdin (the worker watches for EOF and exits, taking its
+    banner + stream with it), then terminate the launch chain as a backstop."""
+    try:
+        if proc.stdin and not proc.stdin.closed:
+            proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        import os
+        import signal
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)  # the chain runs in its own session (start_new_session=True)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.terminate()
+        except OSError:
+            pass
 
 
 def _run_screen_tunnel(server_url, ca_bundle, session_id, token, stop) -> None:
@@ -291,6 +369,9 @@ class _Injector:
         code = str(ev.get("code") or "")
         down = ev.get("e") != "up"
         ch = ev.get("key") or ""
+        if _IS_MAC:
+            _si.key_mac(code, ch if isinstance(ch, str) else "", down)  # macOS Quartz path (keycode / char fallback)
+            return
         if not _IS_WIN:
             _si.key_x11(code, ch if isinstance(ch, str) else "", down)  # Linux X11 path (keysym / char fallback)
             return
@@ -301,3 +382,54 @@ class _Injector:
         # printable single character with no mapped code → type it as a Unicode keystroke (on key-down only)
         if down and isinstance(ch, str) and len(ch) == 1 and ch.isprintable():
             _si.key_unicode(ch)
+
+
+def run_worker(argv: list[str]) -> int:
+    """macOS remote-screen worker — runs INSIDE the console user's Aqua session (launched by ScreenManager via
+    `launchctl asuser`). It reads a one-line JSON config from stdin ({"server_url","ca_bundle","token"}), shows the
+    mandatory on-screen banner in the main thread, and streams the screen / injects input on a background thread.
+
+    It stops — taking the banner and the stream with it — when the user clicks End or the timer expires (prints
+    {"ended": "user"|"expired"}), or when the parent agent closes our stdin (admin-initiated end: a background watcher
+    sees stdin EOF and exits the process)."""
+    import argparse
+    import json as _json
+    import os
+    import threading as _th
+
+    from cage_agent import session_helper
+
+    p = argparse.ArgumentParser(prog="cage-agent remote-screen-worker")
+    p.add_argument("--session", required=True)
+    p.add_argument("--requester", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--minutes", type=int, required=True)
+    a = p.parse_args(argv)
+
+    line = sys.stdin.readline()
+    try:
+        cfg = _json.loads(line)
+    except ValueError:
+        print(_json.dumps({"ended": "error", "detail": "no config on stdin"}), flush=True)
+        return 2
+    server_url, ca_bundle, token = cfg.get("server_url", ""), cfg.get("ca_bundle"), cfg.get("token", "")
+
+    stop = threading.Event()
+    if token and server_url:
+        _th.Thread(target=_run_screen_tunnel, args=(server_url, ca_bundle, a.session, token, stop),
+                   name="screen-worker-tunnel", daemon=True).start()
+
+    def _watch_stdin() -> None:
+        try:
+            sys.stdin.read()  # blocks until the parent closes our stdin (admin end) or dies
+        except Exception:  # noqa: BLE001
+            pass
+        stop.set()
+        os._exit(0)  # hard-exit from this thread: closes the tkinter banner + the stream immediately
+
+    _th.Thread(target=_watch_stdin, name="screen-worker-stdin", daemon=True).start()
+
+    result = session_helper.indicator(a.requester, a.reason, a.minutes, "screen")  # blocks in the main thread
+    stop.set()
+    print(_json.dumps(result), flush=True)
+    return 0

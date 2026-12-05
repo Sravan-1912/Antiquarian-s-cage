@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["session-helper"]:  # used by the packaged exe to show consent / indicator UI
         from cage_agent import session_helper
         return session_helper.main(argv[1:])
+    if argv[:1] == ["remote-screen-worker"]:  # macOS: the console-user worker (banner + capture/inject) — see remote/screen.py
+        from cage_agent.remote import screen
+        return screen.run_worker(argv[1:])
     p = argparse.ArgumentParser(prog="cage-agent", description="Antiquarian's Cage endpoint agent")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--data-dir", type=Path, default=configuration.DEFAULT_DATA_DIR)

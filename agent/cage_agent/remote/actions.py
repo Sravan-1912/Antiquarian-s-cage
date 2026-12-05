@@ -339,7 +339,10 @@ HANDLERS = {
 from cage_agent.remote.script_runner import run_script  # noqa: E402 — shared across platforms
 HANDLERS["script.run"] = run_script
 
-# On Linux the POSIX implementations replace the whole handler set (see remote/linux_actions.py).
+# Off Windows the POSIX implementations replace the whole handler set.
 if sys.platform.startswith("linux"):
     from cage_agent.remote import linux_actions
     HANDLERS = linux_actions.HANDLERS
+elif sys.platform == "darwin":
+    from cage_agent.remote import macos_actions
+    HANDLERS = macos_actions.HANDLERS

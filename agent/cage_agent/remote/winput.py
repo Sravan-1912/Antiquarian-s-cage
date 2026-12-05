@@ -1,8 +1,14 @@
-"""Low-level mouse/keyboard injection for remote screen control (Windows SendInput via ctypes).
+"""Low-level mouse/keyboard injection for remote screen control.
 
-Off Windows every function is a no-op (input injection on X11 is a future enhancement); on Windows the agent runs in
-the interactive desktop session, so SendInput reaches that session. VK maps JS KeyboardEvent.code → Windows virtual
-key; unmapped printable characters are typed as Unicode keystrokes instead.
+Per platform:
+  * Windows — SendInput via ctypes (the agent runs in the interactive desktop session, so it reaches it). VK maps
+    JS KeyboardEvent.code → Windows virtual key; unmapped printable characters are typed as Unicode keystrokes.
+  * Linux   — xdotool (X11 only); the screen manager sets the user's DISPLAY/XAUTHORITY first (key_x11).
+  * macOS   — Quartz CGEvent (key_mac). Capture and injection run inside the console user's Aqua session (the
+    remote-screen worker is launched via `launchctl asuser`), because a root LaunchDaemon has no window-server
+    connection; injection additionally needs the Accessibility TCC grant for that worker.
+Everything is a no-op on any other platform, and on macOS if the Quartz framework is unavailable (so a missing
+dependency disables remote control rather than crashing the agent).
 """
 from __future__ import annotations
 
@@ -78,6 +84,9 @@ if sys.platform == "win32":
 
     def key_x11(code: str, key: str, down: bool) -> None:  # unused on Windows (VK path is used)
         return
+
+    def key_mac(code: str, key: str, down: bool) -> None:  # unused on Windows
+        return
 elif sys.platform.startswith("linux"):
     # Linux X11 injection via xdotool (no extra Python dependency). The agent is root, so each xdotool call carries
     # the user's DISPLAY/XAUTHORITY (set via set_x11_env). Modifier keys stay held across separate xdotool processes
@@ -136,13 +145,115 @@ elif sys.platform.startswith("linux"):
         # Unmapped but printable single character: press+release on key-down (mirrors the Windows unicode fallback).
         if down and isinstance(key, str) and len(key) == 1 and key.isprintable():
             _xdo("key", "--", key)
-else:  # pragma: no cover - other platforms (e.g. macOS): input injection not implemented yet
+
+    def key_mac(code: str, key: str, down: bool) -> None:  # unused on Linux
+        return
+elif sys.platform == "darwin":
+    # macOS injection via Quartz CGEvent. Runs inside the console user's Aqua session (the remote-screen worker is
+    # launched with `launchctl asuser`); CGEventPost then reaches that session. Needs the Accessibility TCC grant for
+    # the worker binary. Quartz is imported lazily and guarded: if pyobjc is not bundled, every call is a safe no-op so
+    # the rest of the agent keeps running (only remote control is unavailable). key_vk/key_unicode are unused on macOS.
+    _log = __import__("logging").getLogger("cage_agent.winput")
+    try:
+        import Quartz  # type: ignore
+        _Q = Quartz
+    except Exception as _exc:  # noqa: BLE001 — missing framework must not crash the agent
+        _Q = None
+        _log.warning("Quartz unavailable; macOS input injection disabled: %s", _exc)
+
+    _pos = [0.0, 0.0]  # last cursor position (CGEvent mouse events require an explicit point)
+    _down = [False, False, False]  # left/middle/right button-held state, so moves become drags while held
+
+    # macOS event-type / button constants (kept local so we don't depend on symbol names across pyobjc versions).
+    _MOVED, _LDOWN, _LUP, _RDOWN, _RUP, _DRAG, _ODOWN, _OUP, _ODRAG = 5, 1, 2, 3, 4, 6, 25, 26, 27
+    _HID = 0            # kCGHIDEventTap
+    _SCROLL_LINE = 1    # kCGScrollEventUnitLine
+    # JS button 0/1/2 (left/middle/right) → (down type, up type, drag type, CGMouseButton)
+    _BTN = {0: (_LDOWN, _LUP, _DRAG, 0), 2: (_RDOWN, _RUP, _ODRAG, 1), 1: (_ODOWN, _OUP, _ODRAG, 2)}
+
+    def _post_mouse(evtype: int, button: int = 0) -> None:
+        if _Q is None:
+            return
+        ev = _Q.CGEventCreateMouseEvent(None, evtype, (_pos[0], _pos[1]), button)
+        _Q.CGEventPost(_HID, ev)
+
+    def move(x: int, y: int) -> None:
+        _pos[0], _pos[1] = float(x), float(y)
+        if _down[0]:
+            _post_mouse(_DRAG, 0)
+        elif _down[2]:
+            _post_mouse(_ODRAG, 1)
+        elif _down[1]:
+            _post_mouse(_ODRAG, 2)
+        else:
+            _post_mouse(_MOVED, 0)
+
+    def button(b: int, down: bool) -> None:
+        downt, upt, _dragt, cgbtn = _BTN.get(b, _BTN[0])
+        if b in (0, 1, 2):
+            _down[b] = down
+        _post_mouse(downt if down else upt, cgbtn)
+
+    def wheel(dy: int) -> None:
+        if _Q is None:
+            return
+        ev = _Q.CGEventCreateScrollWheelEvent(None, _SCROLL_LINE, 1, 1 if dy < 0 else -1)  # JS deltaY>0 = down
+        _Q.CGEventPost(_HID, ev)
+
+    # JS KeyboardEvent.code -> macOS ANSI virtual keycode (kVK_*). Shift etc. arrive as their own key events.
+    _MACKEY: dict[str, int] = {}
+    for _k, _vk in {"A": 0, "S": 1, "D": 2, "F": 3, "H": 4, "G": 5, "Z": 6, "X": 7, "C": 8, "V": 9, "B": 11,
+                    "Q": 12, "W": 13, "E": 14, "R": 15, "Y": 16, "T": 17, "O": 31, "U": 32, "I": 34, "P": 35,
+                    "L": 37, "J": 38, "K": 40, "N": 45, "M": 46}.items():
+        _MACKEY[f"Key{_k}"] = _vk
+    for _dchar, _vk in {"1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25,
+                        "0": 29}.items():
+        _MACKEY[f"Digit{_dchar}"] = _vk
+    for _fn, _vk in {1: 122, 2: 120, 3: 99, 4: 118, 5: 96, 6: 97, 7: 98, 8: 100, 9: 101, 10: 109, 11: 103,
+                     12: 111}.items():
+        _MACKEY[f"F{_fn}"] = _vk
+    _MACKEY.update({
+        "Return": 36, "Enter": 36, "NumpadEnter": 76, "Tab": 48, "Space": 49, "Backspace": 51, "Delete": 117,
+        "Escape": 53, "Minus": 27, "Equal": 24, "BracketLeft": 33, "BracketRight": 30, "Backslash": 42,
+        "Semicolon": 41, "Quote": 39, "Comma": 43, "Period": 47, "Slash": 44, "Backquote": 50,
+        "Home": 115, "End": 119, "PageUp": 116, "PageDown": 121, "Insert": 114,
+        "ArrowLeft": 123, "ArrowRight": 124, "ArrowDown": 125, "ArrowUp": 126, "CapsLock": 57,
+        "ShiftLeft": 56, "ShiftRight": 60, "ControlLeft": 59, "ControlRight": 62,
+        "AltLeft": 58, "AltRight": 61, "MetaLeft": 55, "MetaRight": 54,
+    })
+
+    def key_vk(vk: int, down: bool) -> None:  # unused on macOS
+        return
+
+    def key_unicode(ch: str) -> None:  # unused on macOS (key_mac handles the char fallback)
+        return
+
+    def key_x11(code: str, key: str, down: bool) -> None:  # unused on macOS
+        return
+
+    def key_mac(code: str, key: str, down: bool) -> None:
+        if _Q is None:
+            return
+        kc = _MACKEY.get(code)
+        if kc is not None:
+            ev = _Q.CGEventCreateKeyboardEvent(None, kc, down)
+            _Q.CGEventPost(_HID, ev)
+            return
+        # Unmapped but printable single character: send it as a Unicode keystroke (press+release on key-down only),
+        # mirroring the Windows/Linux fallbacks.
+        if down and isinstance(key, str) and len(key) == 1 and key.isprintable():
+            for state in (True, False):
+                ev = _Q.CGEventCreateKeyboardEvent(None, 0, state)
+                _Q.CGEventKeyboardSetUnicodeString(ev, len(key), key)
+                _Q.CGEventPost(_HID, ev)
+else:  # pragma: no cover - other platforms: input injection not implemented
     def move(x: int, y: int) -> None: ...
     def button(b: int, down: bool) -> None: ...
     def wheel(dy: int) -> None: ...
     def key_vk(vk: int, down: bool) -> None: ...
     def key_unicode(ch: str) -> None: ...
     def key_x11(code: str, key: str, down: bool) -> None: ...
+    def key_mac(code: str, key: str, down: bool) -> None: ...
 
 
 def _build_vk() -> dict[str, int]:

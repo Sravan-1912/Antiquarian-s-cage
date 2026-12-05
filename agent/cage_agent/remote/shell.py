@@ -22,9 +22,11 @@ from dataclasses import dataclass, field
 
 from cage_agent.remote.assist import _helper_cmd as _assist_helper_cmd, _interactive
 from cage_agent.remote.rdp import E2E_MAGIC, _linux_banner_cmd, _linux_gui_session, _ws_url
+from cage_agent.remote.rdp import _macos_console_user, _mac_banner_argv
 
 log = logging.getLogger("cage_agent.shell")
 _IS_WIN = sys.platform == "win32"
+_IS_MAC = sys.platform == "darwin"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _AUDIT_CAP = 4000  # bytes of operator input buffered per audit flush
 
@@ -77,6 +79,13 @@ class ShellManager:
                                      "banner cannot be shown, so no shell session was started"})
                 return
             banner_cmd = _banner_cmd(p)
+        elif _IS_MAC:
+            who = _macos_console_user()
+            if who is None:
+                self.report(job_id, {"status": "needs_attention", "detail": "No user is logged in at the macOS screen; "
+                                     "the mandatory live-response banner cannot be shown, so the session was refused."})
+                return
+            banner_cmd = _mac_banner_argv(p, who, "shell")
         else:
             gui = _linux_gui_session()
             if gui is None:

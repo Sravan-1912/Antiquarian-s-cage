@@ -16,7 +16,12 @@ from urllib.parse import urlparse
 def _default_data_dir() -> Path:
     if sys.platform == "win32":
         return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "AntiquariansCage"
-    # POSIX: a system path when running as root (service), otherwise the invoking user's config dir.
+    if sys.platform == "darwin":
+        # macOS: a system path for the root LaunchDaemon, otherwise the invoking user's Application Support.
+        if os.geteuid() == 0:  # type: ignore[attr-defined]
+            return Path("/Library/Application Support/AntiquariansCage")
+        return Path(os.path.expanduser("~/Library/Application Support/AntiquariansCage"))
+    # Other POSIX (Linux): a system path when running as root (service), otherwise the invoking user's config dir.
     if os.geteuid() == 0:  # type: ignore[attr-defined]
         return Path("/var/lib/cage-agent")
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")

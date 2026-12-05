@@ -27,9 +27,9 @@ class JobExecutor:
         self.rollback_path = data_dir / "policy-rollback.json"  # Linux: the root agent tracks policy rollback itself
         if broker_call is None:
             import sys
-            if sys.platform.startswith("linux"):
-                def broker_call(_env: dict) -> dict:  # no named-pipe broker on Linux; every action runs locally
-                    return {"status": "failed", "detail": "no privileged broker on Linux (actions run in-process)"}
+            if sys.platform.startswith("linux") or sys.platform == "darwin":
+                def broker_call(_env: dict) -> dict:  # no named-pipe broker off Windows; every action runs in-process
+                    return {"status": "failed", "detail": "no privileged broker on this OS (actions run in-process)"}
             else:
                 from cage_broker.pipe import call as broker_call
         self.broker_call = broker_call
@@ -110,6 +110,10 @@ class JobExecutor:
                     continue  # the screen manager reports asynchronously
                 if command.startswith("policy.") and sys.platform.startswith("linux"):
                     result = self._run_policy_linux(command, env["parameters"])
+                elif command.startswith("policy.") and sys.platform == "darwin":
+                    result = {"status": "needs_attention",
+                              "detail": "Policy enforcement is not implemented on macOS yet (use a configuration "
+                                        "profile / MDM); inventory still reports this Mac's security posture."}
                 elif self._runs_locally(command):
                     result = self._run_local(command, env["parameters"])
                 else:
@@ -136,8 +140,8 @@ class JobExecutor:
     @staticmethod
     def _runs_locally(command: str) -> bool:
         import sys
-        if sys.platform.startswith("linux"):
-            return True  # no separate broker on Linux: the root agent executes every allowlisted action itself
+        if sys.platform.startswith("linux") or sys.platform == "darwin":
+            return True  # no separate broker off Windows: the root agent executes every allowlisted action itself
         from cage_agent.commands.schemas import ROUTE
         if command == "device.lock":  # LockWorkStation must run in the user's session; session 0 → broker
             from cage_agent.remote.assist import _interactive
