@@ -6,10 +6,23 @@ screen.start → show the mandatory on-screen banner (fail closed if it cannot b
                → stream JPEG frames of the primary monitor to the operator and inject the operator's mouse/keyboard.
 screen.end   → stop streaming and close the banner.
 
-Wire protocol over the (binary) relay:
-  agent → operator :  b'\\x02' + json{"w","h"}   (one meta frame: scaled stream size)
-                      b'\\x01' + <jpeg bytes>     (each video frame)
-  operator → agent :  utf-8 json                 ({"t":"m",...} mouse / {"t":"k",...} key / {"t":"scroll",...})
+Wire protocol over the (binary) relay (the relay copies bytes verbatim and never interprets them, so every message
+type below is transparent to the backend — no backend changes are needed for any of these features):
+  agent → operator :  b'\\x02' + json{"w","h","monitors":[{"i","label"}],"active"}  (meta; re-sent on monitor switch)
+                      b'\\x01' + <jpeg bytes>                                        (each video frame)
+                      b'\\x03' + json{"text"}                                        (endpoint clipboard → operator)
+                      b'\\x04' + json{"k":...}                                        (file-transfer control + data)
+  operator → agent :  utf-8 json :
+                      {"t":"m"|"scroll"|"k",...}   mouse / wheel / key (as before)
+                      {"t":"mon","i":N}            switch the streamed monitor
+                      {"t":"clipget"}              ask for the endpoint clipboard (agent replies with b'\\x03')
+                      {"t":"clipset","text":...}   set the endpoint clipboard from the operator
+                      {"t":"dl","path":...}        download an endpoint file to the operator (agent streams b'\\x04')
+                      {"t":"ul","k":"begin"|"chunk"|"end",...}  upload an operator file to the endpoint
+
+File-transfer frames (opcode 0x04 and the {"t":"ul"} messages) carry their payload bytes base64-encoded inside JSON,
+so one decode path (utf-8 JSON) covers every operator→agent message and the operator never has to frame raw bytes.
+See remote/filetransfer.py for the filesystem-side safety (fixed upload dir, basename sanitising, size cap, audit).
 
 The agent runs in the interactive user's elevated session, so it can both capture that desktop and inject input into
 it. Everything is gated server-side (RBAC) and shows a banner for the whole session, like RDP/shell/assist.
@@ -27,6 +40,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from cage_agent.remote import winput as _si
+from cage_agent.remote import clipboard as _clip
+from cage_agent.remote import filetransfer as _ft
 from cage_agent.remote.winput import VK as _VK
 from cage_agent.remote.assist import _helper_cmd as _assist_helper_cmd, _interactive
 from cage_agent.remote.rdp import _linux_banner_cmd, _linux_gui_session, _ws_url
@@ -225,19 +240,122 @@ async def _screen_main(url, ctx, stop) -> None:
 
 
 async def _screen_bridge(ws, stop) -> None:
+    import base64
+
     cap = _Capturer()
     inj = _Injector(cap)
-    await ws.send(b"\x02" + json.dumps({"w": cap.out_w, "h": cap.out_h}).encode())
+    send_lock = asyncio.Lock()  # websockets send isn't safe to call concurrently — serialise frames/clipboard/files
+    resend_meta = asyncio.Event()  # set when the operator switches monitor → send_frames emits a fresh meta frame
+    uploads: dict[str, object] = {}  # upload id -> open file handle (operator → endpoint)
+    up_paths: dict[str, str] = {}    # upload id -> destination path (for the ack / abort-cleanup)
+    bytes_in: dict[str, int] = {}
+
+    async def safe_send(data: bytes) -> None:
+        async with send_lock:
+            await ws.send(data)
+
+    def _meta() -> bytes:
+        return b"\x02" + json.dumps(
+            {"w": cap.out_w, "h": cap.out_h, "monitors": cap.monitors, "active": cap.active}).encode()
+
+    await safe_send(_meta())
     interval = 1.0 / max(1, _FPS)
 
     async def send_frames() -> None:
         loop = asyncio.get_event_loop()
         while not stop.is_set():
             t0 = loop.time()
+            if resend_meta.is_set():
+                resend_meta.clear()
+                await safe_send(_meta())
             jpeg = await asyncio.to_thread(cap.grab_jpeg)
             if jpeg:
-                await ws.send(b"\x01" + jpeg)
+                await safe_send(b"\x01" + jpeg)
             await asyncio.sleep(max(0.0, interval - (loop.time() - t0)))
+
+    async def clip_watch() -> None:
+        """Push the endpoint clipboard to the operator whenever it changes, so an endpoint copy can be pasted in the
+        operator's browser. Operator→endpoint uses the explicit {"t":"clipset"} message (recv path)."""
+        last = None
+        while not stop.is_set():
+            await asyncio.sleep(1.2)
+            text = await asyncio.to_thread(_clip.get_text)
+            if text and text != last:
+                last = text
+                await safe_send(b"\x03" + json.dumps({"text": text}).encode())
+
+    async def send_download(path: str) -> None:
+        """Stream an endpoint file to the operator as 0x04 frames (offer → chunk* → done), bounded by the size cap."""
+        import os as _os
+        try:
+            if not path or not _os.path.isfile(path):
+                await safe_send(b"\x04" + json.dumps({"k": "error", "detail": "No such file on the endpoint"}).encode())
+                return
+            size = _os.path.getsize(path)
+            if size > _ft.MAX_BYTES:
+                await safe_send(b"\x04" + json.dumps(
+                    {"k": "error", "detail": f"File is too large (> {_ft.MAX_BYTES // (1024 * 1024)} MiB)"}).encode())
+                return
+            name = _os.path.basename(path)
+            await safe_send(b"\x04" + json.dumps({"k": "dl-begin", "name": name, "size": size}).encode())
+            with open(path, "rb") as fh:
+                seq = 0
+                while not stop.is_set():
+                    buf = await asyncio.to_thread(fh.read, _ft.CHUNK)
+                    if not buf:
+                        break
+                    await safe_send(b"\x04" + json.dumps(
+                        {"k": "dl-chunk", "seq": seq, "data": base64.b64encode(buf).decode()}).encode())
+                    seq += 1
+            await safe_send(b"\x04" + json.dumps({"k": "dl-end", "name": name}).encode())
+            log.info("remote-screen download sent: %s (%d bytes)", name, size)
+        except Exception as exc:  # noqa: BLE001 — a failed download must not kill the session
+            log.warning("download failed: %s", exc)
+            await safe_send(b"\x04" + json.dumps({"k": "error", "detail": "Download failed on the endpoint"}).encode())
+
+    def _ul_begin(ev: dict) -> None:
+        uid = str(ev.get("id") or "")
+        path = _ft.unique_path(_ft.incoming_dir(), str(ev.get("name") or "upload.bin"))
+        uploads[uid] = open(path, "wb")
+        up_paths[uid] = path
+        bytes_in[uid] = 0
+
+    def _ul_chunk(ev: dict) -> bool:
+        uid = str(ev.get("id") or "")
+        fh = uploads.get(uid)
+        if fh is None:
+            return False
+        data = base64.b64decode(str(ev.get("data") or ""))
+        bytes_in[uid] = bytes_in.get(uid, 0) + len(data)
+        if bytes_in[uid] > _ft.MAX_BYTES:
+            raise ValueError("upload exceeds size cap")
+        fh.write(data)  # type: ignore[union-attr]
+        return True
+
+    def _ul_end(uid: str) -> str:
+        fh = uploads.pop(uid, None)
+        path = up_paths.pop(uid, "")
+        if fh is not None:
+            fh.close()  # type: ignore[union-attr]
+        n = bytes_in.pop(uid, 0)
+        log.info("remote-screen upload received: %s (%d bytes)", path, n)
+        return path
+
+    def _ul_abort(uid: str) -> None:
+        import os as _os
+        fh = uploads.pop(uid, None)
+        path = up_paths.pop(uid, "")
+        if fh is not None:
+            try:
+                fh.close()  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001
+                pass
+        if path:
+            try:
+                _os.remove(path)
+            except OSError:
+                pass
+        bytes_in.pop(uid, None)
 
     async def recv_input() -> None:
         async for msg in ws:
@@ -246,16 +364,49 @@ async def _screen_bridge(ws, stop) -> None:
                 ev = json.loads(raw.decode("utf-8"))
             except Exception:  # noqa: BLE001
                 continue
-            await asyncio.to_thread(inj.handle, ev)
+            t = ev.get("t")
+            if t in ("m", "scroll", "k"):
+                await asyncio.to_thread(inj.handle, ev)
+            elif t == "mon":
+                if cap.set_monitor(int(ev.get("i", cap.active))):
+                    resend_meta.set()
+            elif t == "clipget":
+                text = await asyncio.to_thread(_clip.get_text)
+                await safe_send(b"\x03" + json.dumps({"text": text or ""}).encode())
+            elif t == "clipset":
+                await asyncio.to_thread(_clip.set_text, str(ev.get("text") or ""))
+            elif t == "dl":
+                asyncio.create_task(send_download(str(ev.get("path") or "")))
+            elif t == "ul":
+                uid = str(ev.get("id") or "")
+                k = ev.get("k")
+                try:
+                    if k == "begin":
+                        await asyncio.to_thread(_ul_begin, ev)
+                    elif k == "chunk":
+                        if not await asyncio.to_thread(_ul_chunk, ev):
+                            continue
+                    elif k == "end":
+                        path = await asyncio.to_thread(_ul_end, uid)
+                        await safe_send(b"\x04" + json.dumps(
+                            {"k": "ul-done", "id": uid, "path": path}).encode())
+                except Exception as exc:  # noqa: BLE001 — a bad upload aborts that transfer, not the session
+                    log.warning("upload failed: %s", exc)
+                    await asyncio.to_thread(_ul_abort, uid)
+                    await safe_send(b"\x04" + json.dumps(
+                        {"k": "error", "id": uid, "detail": "Upload failed on the endpoint"}).encode())
 
     t1 = asyncio.create_task(send_frames())
     t2 = asyncio.create_task(recv_input())
+    t3 = asyncio.create_task(clip_watch())
     try:
-        await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({t1, t2, t3}, return_when=asyncio.FIRST_COMPLETED)
     finally:
-        for t in (t1, t2):
+        for t in (t1, t2, t3):
             t.cancel()
-        await asyncio.gather(t1, t2, return_exceptions=True)
+        await asyncio.gather(t1, t2, t3, return_exceptions=True)
+        for uid in list(uploads):
+            _ul_abort(uid)  # drop any half-finished upload if the session ends mid-transfer
         cap.close()
 
 
@@ -295,17 +446,40 @@ def _bind_input_desktop() -> None:
 
 
 class _Capturer:
-    """Grabs the primary monitor with mss, scales it down and JPEG-encodes it with Pillow."""
+    """Grabs one monitor with mss, scales it down and JPEG-encodes it with Pillow. Supports multi-monitor endpoints:
+    it enumerates the physical monitors and can switch which one is streamed (set_monitor), recomputing the scaled
+    output size and exposing the monitor's virtual-desktop origin so input lands on the right display."""
 
     def __init__(self) -> None:
         import mss
         self._sct = mss.mss()
-        self._mon = self._sct.monitors[1]  # primary physical monitor
+        # mss.monitors[0] is the whole virtual desktop (all screens); [1..N] are the physical monitors.
+        self._phys = self._sct.monitors[1:] or [self._sct.monitors[0]]
+        self.active = 1  # 1-based index into mss.monitors (matches the labels we advertise)
+        self._apply(0)
+
+    def _apply(self, phys_index: int) -> None:
+        self._mon = self._phys[phys_index]
         self.screen_w = int(self._mon["width"])
         self.screen_h = int(self._mon["height"])
+        self.origin_x = int(self._mon.get("left", 0))   # virtual-desktop offset → added to injected input coords
+        self.origin_y = int(self._mon.get("top", 0))
         scale = min(1.0, _MAX_W / self.screen_w) if self.screen_w else 1.0
         self.out_w = max(1, int(self.screen_w * scale))
         self.out_h = max(1, int(self.screen_h * scale))
+
+    @property
+    def monitors(self) -> list[dict]:
+        return [{"i": i + 1, "label": f"Monitor {i + 1} ({int(m['width'])}×{int(m['height'])})"}
+                for i, m in enumerate(self._phys)]
+
+    def set_monitor(self, i: int) -> bool:
+        """Switch to 1-based monitor index `i` (as advertised in `monitors`). Returns True if it actually changed."""
+        if i == self.active or not (1 <= i <= len(self._phys)):
+            return False
+        self.active = i
+        self._apply(i - 1)
+        return True
 
     def grab_jpeg(self) -> bytes | None:
         try:
@@ -335,11 +509,12 @@ class _Capturer:
 
 
 class _Injector:
-    """Injects the operator's mouse/keyboard into the interactive desktop (Windows: SendInput via ctypes)."""
+    """Injects the operator's mouse/keyboard into the interactive desktop (Windows: SendInput via ctypes). Reads the
+    capturer's live geometry so a monitor switch is picked up automatically (coords are scaled to the active
+    monitor's size and offset by its virtual-desktop origin, so input lands on the monitor being viewed)."""
 
     def __init__(self, cap: _Capturer) -> None:
-        self.w = cap.screen_w
-        self.h = cap.screen_h
+        self.cap = cap
 
     def handle(self, ev: dict) -> None:
         try:
@@ -356,8 +531,8 @@ class _Injector:
             log.debug("input event skipped: %s", exc)
 
     def _mouse(self, ev: dict) -> None:
-        x = int(max(0.0, min(1.0, float(ev.get("x", 0)))) * self.w)
-        y = int(max(0.0, min(1.0, float(ev.get("y", 0)))) * self.h)
+        x = self.cap.origin_x + int(max(0.0, min(1.0, float(ev.get("x", 0)))) * self.cap.screen_w)
+        y = self.cap.origin_y + int(max(0.0, min(1.0, float(ev.get("y", 0)))) * self.cap.screen_h)
         _si.move(x, y)
         e, b = ev.get("e"), int(ev.get("b", 0))
         if e == "down":

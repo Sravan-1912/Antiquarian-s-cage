@@ -90,6 +90,52 @@ but it is *not* silent:
 * Between the banner closing and the server-issued `rdp.end` there is a brief window before RDP is disabled (seconds),
   the same round-trip the assistance cleanup uses.
 
+## Remote screen (agent-captured, works on any edition)
+
+Unlike RDP, **Remote screen** does not use the Windows RDP host. The agent itself captures the screen (mss → JPEG) and
+injects the operator's mouse/keyboard, tunnelling frames over the same backend relay as RDP. Because nothing depends on
+a `:3389` listener, it works on **Windows Home** and across **any network**, and on Linux (X11) and macOS (the capture +
+injection run in the console user's session). A banner is shown on the endpoint for the whole session (fail-closed: no
+graphical session → refused), and every session is RBAC-gated and audited, exactly like RDP/assist.
+
+The relay copies bytes verbatim and never interprets them, so all of the capabilities below are **transparent to the
+backend — they needed no backend changes** (the wire protocol lives entirely in `agent/.../remote/screen.py` and
+`frontend/.../remote/ScreenViewer.tsx`).
+
+### Multi-monitor select
+
+The agent enumerates the endpoint's physical monitors and advertises them in the stream's meta frame; the operator
+picks one from a dropdown. Switching re-sends the meta frame (the viewer resizes) and offsets injected input by the
+chosen monitor's virtual-desktop origin, so clicks land on the display being viewed. Single-monitor endpoints show no
+dropdown.
+
+### Clipboard sync
+
+Plain-text clipboard, both directions, over the same socket:
+
+* **Endpoint → operator:** the agent watches its clipboard and pushes changes to the viewer, which offers a one-click
+  *Copy endpoint clipboard*. (Automatic write into the browser clipboard is subject to the browser's gesture/permission
+  rules, hence the explicit button.)
+* **Operator → endpoint:** *Send clipboard →* reads the operator's clipboard and sets the endpoint's.
+
+Per OS: Windows Win32 clipboard (`CF_UNICODETEXT`), Linux `xclip`, macOS `pbcopy`/`pbpaste`. Text only (no images/files),
+capped at 256 KiB. A missing tool or transient failure is a no-op — it never tears down the stream.
+
+### File transfer
+
+Operator ⇄ endpoint file copy, gated by the screen session itself (the operator already proved, via RBAC, that it may
+drive this endpoint). Payload bytes are base64-framed inside JSON so one send path covers input, clipboard and files.
+Security (`agent/.../remote/filetransfer.py`): **uploads land only** in a `CageTransfer` folder under the signed-in
+user's Downloads — the operator never chooses the path, and the filename is reduced to a sanitised basename (no
+traversal/separators/NUL); a **100 MiB cap** applies to both directions; **downloads** read an operator-supplied path
+but only regular files within the cap (the operator can already open any file via the live screen, so read is bounded,
+not path-restricted); every completed/aborted transfer is **logged** to the agent log (which is itself collected).
+
+> **Follow-ups / unverified:** capture, input injection, clipboard and transfer run on the endpoint, so they can only be
+> fully exercised against a **live enrolled endpoint** — monitor *enumeration* and the Windows clipboard round-trip were
+> verified on the dev box, but multi-monitor switching, cross-OS clipboard and end-to-end transfer need a real endpoint.
+> A richer **server-side audit event** per transfer (beyond the agent log) is a sensible next step.
+
 ## Limitations
 
 * When the agent runs as a Windows service (session 0) it cannot show the consent prompt or banner; launching the
