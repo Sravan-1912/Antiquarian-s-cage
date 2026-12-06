@@ -24,9 +24,16 @@ class Settings(BaseSettings):
     # Address phones use to reach the API (pairing QR). Defaults to PUBLIC_BASE_URL; in development set it to this
     # machine's LAN address (e.g. http://192.168.1.20:8000) because a phone cannot reach "localhost".
     phone_api_base_url: str | None = None
-    # Optional: a Google Geolocation API key enables accurate Wi-Fi positioning for endpoints. When unset, endpoint
-    # location falls back to approximate IP-based geolocation. Either way the source + accuracy radius are shown.
+    # Endpoint geolocation is tiered and fails over automatically; the source + accuracy radius are always recorded.
+    #   Tier 2 (Wi-Fi triangulation): a Google Geolocation API key is the accurate option; when it is unset or fails,
+    #   the key-less, self-hostable beaconDB (MLS-compatible) is tried. Set beacondb_url to "" to disable that fallback.
+    #   Tier 3 (IP fallback): a local MaxMind GeoLite2-City .mmdb gives offline city-level positions with no API latency;
+    #   a GeoIP2 Anonymous-IP .mmdb flags VPN/proxy/Tor. When no DB is configured, the free ip-api.com network lookup is
+    #   used (and its proxy/hosting flags drive VPN suspicion instead).
     google_geolocation_api_key: str | None = None
+    beacondb_url: str | None = "https://api.beacondb.net/v1/geolocate"
+    geoip_city_db: str | None = None       # path to GeoLite2-City.mmdb (optional)
+    geoip_anonymous_db: str | None = None  # path to GeoIP2-Anonymous-IP.mmdb (optional)
     expose_api_docs: bool = False
 
     database_url: str

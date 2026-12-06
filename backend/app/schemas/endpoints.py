@@ -132,9 +132,18 @@ class WifiAccessPoint(_Strict):
     channel: int | None = Field(default=None, ge=0, le=200)
 
 
+class NativePosition(_Strict):
+    """A position the endpoint's own OS location engine produced (Tier 1 — most accurate)."""
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy_m: int | None = Field(default=None, ge=0, le=10_000_000)
+
+
 class LocationRequest(_Strict):
-    """Nearby Wi-Fi access points the server resolves to a position (or falls back to IP geolocation)."""
+    """Geolocation signals the server resolves to a position across tiers: an OS-native fix (Tier 1), nearby Wi-Fi
+    access points to triangulate (Tier 2), and server-side IP geolocation as the fallback (Tier 3)."""
     wifi_access_points: list[WifiAccessPoint] = Field(default_factory=list, max_length=50)
+    native: NativePosition | None = None
 
 
 class SiteVisitIn(_Strict):
@@ -286,7 +295,7 @@ class DeviceActionRequest(BaseModel):
 
 
 class DeviceLocationOut(ORMModel):
-    source: str  # wifi | ip | none
+    source: str  # gps | wifi | ip | none
     latitude: float | None
     longitude: float | None
     accuracy_m: int | None
@@ -295,6 +304,7 @@ class DeviceLocationOut(ORMModel):
     country: str | None
     ip: str | None
     ap_count: int
+    vpn_suspected: bool = False
     resolved_at: datetime
 
 

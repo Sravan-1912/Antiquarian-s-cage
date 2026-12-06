@@ -105,6 +105,29 @@ filtered by that actor → revoke their passkeys → check alerts for `admin_act
 **Agent fleet stops reporting.** Check the API health (`/api/v1/health`), Nginx 8443 listener and its client CA, and
 certificate expiry on the device page. Agents back off and resume automatically.
 
+## 5a. Endpoint geolocation (tiered, fail-over)
+
+Each endpoint's position is resolved across three tiers; each falls through to the next when unavailable, and the
+result always records its `source` + `accuracy_m` radius and a `vpn_suspected` flag (so an IP-derived position behind a
+VPN is never trusted blindly). Keys and databases live **server-side only** — none ever reach an endpoint.
+
+| Tier | `source` | How | Config | Accuracy |
+|---|---|---|---|---|
+| 1 | `gps` | Endpoint's OS location engine — Windows `Windows.Devices.Geolocation` (WinRT), Linux GeoClue2 (D-Bus) | agent optional dep `winrt-Windows.Devices.Geolocation` (Windows) + Location Services on; GeoClue2 present (Linux) | best (GNSS/Wi-Fi fused) |
+| 2 | `wifi` | Triangulate the reported Wi-Fi APs — Google Geolocation API, else key-less beaconDB | `GOOGLE_GEOLOCATION_API_KEY` (optional), `BEACONDB_URL` (defaults to the public endpoint; set empty to disable) | ~20–100 m |
+| 3 | `ip` | Server-side IP geolocation — MaxMind GeoLite2-City `.mmdb` if configured, else ip-api.com; VPN/proxy via GeoIP2 Anonymous-IP `.mmdb` or ip-api's proxy/hosting flags | `GEOIP_CITY_DB`, `GEOIP_ANONYMOUS_DB` (both optional paths) | city-level |
+
+Notes:
+- **Nothing is mandatory.** With no keys/DBs configured, location still works at Tier 2 (beaconDB) and Tier 3 (ip-api).
+  Add a Google key and/or MaxMind DBs for accuracy and offline/low-latency IP resolution.
+- **macOS** native location is not attempted from the root daemon (CoreLocation needs an authorised GUI session); Macs
+  use the Wi-Fi and IP tiers.
+- The agent's `winrt` package and the backend's `geoip2` package are **optional**: imports are guarded, so a build or
+  deploy without them simply drops that capability and falls through. To enable Windows native location, add the dep to
+  the agent venv and rebuild the exe.
+- Geo-fencing and impossible-travel detection (see `GeoSecurityPolicy`) run on whatever position resolves, regardless of
+  tier.
+
 ## 6. Performance baseline (2026-11-06, PostgreSQL 16, development laptop)
 
 `backend/tests/test_performance.py` seeds 310 devices (inventory, 12 compliance results each, heartbeats, alerts,

@@ -6,3 +6,5 @@ pywin32; sys_platform == "win32"
 mss==10.0.0
 Pillow==11.3.0
 pyobjc-framework-Quartz==11.1; sys_platform == "darwin"
+winrt-Windows.Devices.Geolocation; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"

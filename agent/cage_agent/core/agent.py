@@ -161,10 +161,15 @@ class Agent:
             self.client.telemetry(self.key, {"events": events})
 
     def location_once(self) -> None:
-        """Scan nearby Wi-Fi access points so the server can resolve a position (best-effort; IP fallback server-side)."""
+        """Report geolocation signals so the server can resolve a position across tiers (native OS → Wi-Fi → IP).
+        Best-effort: each tier is optional and the server falls through; never takes the agent down."""
         try:
-            from cage_agent.collectors.geolocation import scan_access_points
-            self.client.location(self.key, {"wifi_access_points": scan_access_points()})
+            from cage_agent.collectors.geolocation import native_position, scan_access_points
+            payload: dict = {"wifi_access_points": scan_access_points()}
+            native = native_position()
+            if native:
+                payload["native"] = native
+            self.client.location(self.key, payload)
         except Exception as exc:  # noqa: BLE001 — never take the agent down for a location scan
             log.debug("location report skipped: %s", exc)
 

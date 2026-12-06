@@ -140,7 +140,8 @@ def location(ctx: AgentContext = Depends(agent_auth), db: Session = Depends(get_
     try:
         from app.services import geolocation
         req = _parse(s.LocationRequest, ctx.body)
-        geolocation.resolve_and_store(db, ctx.device, [ap.model_dump() for ap in req.wifi_access_points], ctx.ip)
+        geolocation.resolve_and_store(db, ctx.device, [ap.model_dump() for ap in req.wifi_access_points], ctx.ip,
+                                      native=req.native.model_dump() if req.native else None)
     except HTTPException:
         raise  # a genuinely malformed body is still a 422
     except Exception:  # noqa: BLE001 — telemetry is best-effort; this endpoint must NEVER return 500
