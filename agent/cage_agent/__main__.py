@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["session-helper"]:  # used by the packaged exe to show consent / indicator UI
         from cage_agent import session_helper
         return session_helper.main(argv[1:])
+    if argv[:1] == ["remote-screen-worker"]:  # macOS: the console-user worker (banner + capture/inject) — see remote/screen.py
+        from cage_agent.remote import screen
+        return screen.run_worker(argv[1:])
     p = argparse.ArgumentParser(prog="cage-agent", description="Antiquarian's Cage endpoint agent")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--data-dir", type=Path, default=configuration.DEFAULT_DATA_DIR)
@@ -37,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--allow-insecure-localhost", action="store_true",
                    help="Development only: permit http:// to localhost")
     e.add_argument("--service-account", help="Principal granted access to the key file (e.g. 'NT SERVICE\\CageAgent')")
-    sub.add_parser("run")
+    r = sub.add_parser("run")
+    r.add_argument("--unlock-relay", choices=["on", "off", "dev"], default="on",
+                   help="Lock-screen phone sign-in relay. 'dev' also admits the current user (testing only).")
     sub.add_parser("status")
     args = p.parse_args(argv)
 
@@ -60,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "run":
             try:
-                return agent.Agent(paths).run()
+                return agent.Agent(paths, unlock_relay=args.unlock_relay).run()
             except KeyboardInterrupt:
                 return 0
     except (configuration.ConfigError, AuthRejected, ServerError, PermissionError) as exc:

@@ -34,10 +34,20 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"  # app is single-origin; block cross-origin reads
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
             if not request.url.path.startswith("/api/docs"):
                 response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        elif not request.url.path.startswith("/agent/"):
+            # Console SPA + its static assets: strict CSP as XSS defence-in-depth. script-src 'self' works because the
+            # theme bootstrap is an external file (public/theme-boot.js), not inline; style-src allows inline for
+            # Radix/injected styles; connect-src 'self' covers same-origin wss:// for the remote-session relay.
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            )
         if get_settings().cookie_secure:
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
 
