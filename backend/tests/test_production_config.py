@@ -40,3 +40,24 @@ def test_good_production_config_loads():
 def test_unsafe_production_settings_rejected(over, msg):
     with pytest.raises(ValidationError, match=msg):
         _settings(**over)
+
+
+def test_edge_tls_relaxes_smtp_mtls_and_db_role():
+    """The edge-TLS hosting profile (Render) relaxes exactly the SMTP, mTLS and single-DB-role guards."""
+    s = _settings(allow_edge_tls=True, smtp_host=None, agent_require_mtls=False,
+                  migration_database_url="postgresql+psycopg://cage_app:x@db/cage")  # same role as the API
+    assert s.allow_edge_tls and s.smtp_host is None and s.agent_require_mtls is False
+
+
+@pytest.mark.parametrize("over, msg", [
+    ({"cookie_secure": False}, "COOKIE_SECURE"),
+    ({"redis_url": None}, "REDIS_URL"),
+    ({"public_base_url": "http://cage.example.com"}, "PUBLIC_BASE_URL"),
+    ({"allowed_origins": ["http://localhost:5173"]}, "ALLOWED_ORIGINS"),
+    ({"database_url": "sqlite:///x.db"}, "SQLite"),
+    ({"audit_hmac_key": K1}, "must differ"),
+])
+def test_edge_tls_still_enforces_the_other_guards(over, msg):
+    """ALLOW_EDGE_TLS must NOT become a blanket bypass — the HTTPS/cookie/Redis/key guards still fire."""
+    with pytest.raises(ValidationError, match=msg):
+        _settings(allow_edge_tls=True, **over)

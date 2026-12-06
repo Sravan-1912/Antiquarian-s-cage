@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     # When true, agent requests must arrive through the mTLS proxy, which forwards the verified client-cert
     # certificate in X-Client-Cert; its SHA-256 fingerprint must match the device's active certificate.
     agent_require_mtls: bool = False
+    # Edge-TLS hosting profile (e.g. Render): a trusted proxy terminates TLS and the managed DB offers a single role.
+    # When true it relaxes ONLY the production guards that cannot be satisfied in that topology — the SMTP requirement
+    # (email becomes optional), the "mTLS must be on" requirement (agent auth still uses signed requests + pinned keys),
+    # and the separate-DB-role requirement. Every other production guard (HTTPS origins, secure cookies, Redis,
+    # distinct 32-byte keys, CA passphrase, no SQLite) still applies. Off by default.
+    allow_edge_tls: bool = False
     heartbeat_retention_days: int = 30
     command_job_ttl_hours: int = 72
     agent_silence_alert_minutes: int = 15
@@ -109,14 +115,15 @@ class Settings(BaseSettings):
                 raise ValueError("COOKIE_SECURE must be true in production")
             if not self.redis_url:
                 raise ValueError("REDIS_URL is required in production (rate limiting)")
-            if not self.smtp_host:
-                raise ValueError("SMTP_HOST is required in production")
+            if not self.smtp_host and not self.allow_edge_tls:
+                raise ValueError("SMTP_HOST is required in production (or set ALLOW_EDGE_TLS=true to make email optional)")
             if self.data_encryption_key == self.audit_hmac_key:
                 raise ValueError("DATA_ENCRYPTION_KEY and AUDIT_HMAC_KEY must differ")
             if len(self.device_ca_key_passphrase) < 24:
                 raise ValueError("DEVICE_CA_KEY_PASSPHRASE (>=24 chars) is required in production")
-            if not self.agent_require_mtls:
-                raise ValueError("AGENT_REQUIRE_MTLS must be true in production")
+            if not self.agent_require_mtls and not self.allow_edge_tls:
+                raise ValueError("AGENT_REQUIRE_MTLS must be true in production (or set ALLOW_EDGE_TLS=true for an "
+                                 "edge-TLS host that terminates TLS at a trusted proxy)")
             if not self.public_base_url.startswith("https://"):
                 raise ValueError("PUBLIC_BASE_URL must be https:// in production")
             bad = [o for o in self.allowed_origins if not o.startswith("https://") or "localhost" in o or "127.0.0.1" in o]
@@ -126,7 +133,8 @@ class Settings(BaseSettings):
                 raise ValueError("SQLite is not supported in production; use PostgreSQL")
             from urllib.parse import urlparse
             api_user = urlparse(self.database_url).username
-            if self.migration_database_url and api_user and api_user == urlparse(self.migration_database_url).username:
+            if (self.migration_database_url and api_user and not self.allow_edge_tls
+                    and api_user == urlparse(self.migration_database_url).username):
                 raise ValueError("the API must not connect as the schema owner; use the least-privilege role in DATABASE_URL")
         if not self.device_ca_key_passphrase:
             # Development/test only: derive a passphrase so the auto-created dev CA key is never stored in clear.
