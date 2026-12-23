@@ -98,12 +98,11 @@ def request_assist(device_id: uuid.UUID, body: s.AssistRequest, ctx: AuthContext
              dependencies=[Depends(rate_limit("remote-rdp", 10))])
 def request_rdp(device_id: uuid.UUID, body: s.RdpRequest, ctx: AuthContext = Depends(REMOTE),
                 db: Session = Depends(get_db)):
-    """Start an unattended Remote Desktop session. By design this needs no endpoint consent and no password step-up,
-    but the endpoint always shows a visible 'Remote desktop active' banner; the agent fails closed (no session) if it
-    cannot show the banner. RBAC (devices:remote) and admin isolation still apply."""
+    """Start the agent-driven desktop session. This works without the Windows RDP host and the endpoint always shows
+    a visible session banner; the agent fails closed if it cannot show the banner. RBAC and admin isolation apply."""
     device = get_device(db, ctx, device_id)
     try:
-        sess = remote.request_rdp_session(db, device, body.reason.strip(), body.max_minutes, ctx.actor)
+        sess = remote.request_screen_session(db, device, body.reason.strip(), body.max_minutes, ctx.actor)
     except PolicyError as e:
         _raise(e)
     return _session_out(db, sess)
