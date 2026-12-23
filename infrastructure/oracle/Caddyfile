@@ -1,0 +1,24 @@
+# Caddy reverse proxy for Antiquarian's Cage on an Oracle VPS.
+# Terminates TLS (automatic Let's Encrypt for {$CAGE_DOMAIN}), redirects HTTP->HTTPS, and proxies every path to the
+# single uvicorn web service — console SPA, /api, /agent, and the RDP-relay WebSockets alike.
+#
+# Why this is better than the Render free tier for the relay:
+#   * the box never sleeps, so the long-lived relay process stays up;
+#   * no proxy-imposed WebSocket idle/duration cap — Caddy streams upgraded connections with no timeout by default;
+#   * flush_interval -1 disables response buffering so screen frames/input are forwarded with minimal latency.
+
+{
+	# Optional: email for Let's Encrypt expiry notices. Leave ACME_EMAIL unset to use an anonymous account.
+	email {$ACME_EMAIL}
+}
+
+{$CAGE_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy web:8000 {
+		# The app reads X-Real-IP for per-IP rate limiting (TRUST_PROXY_HEADERS=true).
+		header_up X-Real-IP {remote_host}
+		# Stream, don't buffer — correct for WebSockets (RDP relay, remote screen) and SSE.
+		flush_interval -1
+	}
+}
