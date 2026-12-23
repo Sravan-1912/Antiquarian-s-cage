@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Headset, Lock, Monitor, Power, PowerOff, ShieldOff, Terminal, UserCheck, UserX } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, Field, Input, Spinner } from '@/components/ui/primitives'
@@ -48,15 +48,15 @@ export function RemotePanel({ device }: { device: Device }) {
   const [assistOpen, setAssistOpen] = useState(false)
   const [shellOpen, setShellOpen] = useState(false)
   const [shellElevated, setShellElevated] = useState(false)
-  const [desktopOpen, setDesktopOpen] = useState(false)
   const [termSession, setTermSession] = useState<string | null>(null)
   const [screenSession, setScreenSession] = useState<string | null>(null)
+  const [connectingDesktopId, setConnectingDesktopId] = useState<string | null>(null)
   const [assistMinutes, setAssistMinutes] = useState(30)
 
   const actions = useQuery({ queryKey: ['device', device.id, 'actions'], queryFn: () => api.get<RemoteAction[]>(`/devices/${device.id}/actions`), refetchInterval: 5_000 })
   const sessions = useQuery({ queryKey: ['device', device.id, 'sessions'], queryFn: () => api.get<RemoteSession[]>(`/remote-sessions?device_id=${device.id}&limit=10`), refetchInterval: 5_000 })
   const refresh = () => { qc.invalidateQueries({ queryKey: ['device', device.id] }) }
-  const reset = () => { setPending(null); setReason(''); setStepPw(''); setAssistOpen(false); setShellOpen(false); setShellElevated(false); setDesktopOpen(false) }
+  const reset = () => { setPending(null); setReason(''); setStepPw(''); setAssistOpen(false); setShellOpen(false); setShellElevated(false) }
 
   const act = useMutation({
     mutationFn: async (p: Pending) => {
@@ -80,8 +80,8 @@ export function RemotePanel({ device }: { device: Device }) {
   })
   const desktop = useMutation({
     // Agent-driven desktop control works on Windows Home and across networks without native RDP.
-    mutationFn: async () => api.post<RemoteSession>(`/devices/${device.id}/screen`, { reason, max_minutes: assistMinutes }),
-    onSuccess: () => { refresh(); reset() },
+    mutationFn: async () => api.post<RemoteSession>(`/devices/${device.id}/screen`, { reason: 'Remote desktop connection', max_minutes: 30 }),
+    onSuccess: (session) => { refresh(); setConnectingDesktopId(session.id) },
   })
 
   const latestInspect = actions.data?.find((a) => a.command === 'device.inspect' && a.status === 'succeeded')
@@ -89,6 +89,17 @@ export function RemotePanel({ device }: { device: Device }) {
   const admins = new Set((st.administrators ?? []).map((a) => a.name.split('\\').pop()!.toLowerCase()))
   const open = sessions.data?.find((x) => !['ended', 'denied', 'expired', 'cancelled', 'failed'].includes(x.status))
   const active = device.status === 'active'
+  useEffect(() => {
+    if (!connectingDesktopId) return
+    const session = sessions.data?.find((x) => x.id === connectingDesktopId)
+    if (!session) return
+    if (session.status === 'active') {
+      setScreenSession(session.id)
+      setConnectingDesktopId(null)
+    } else if (['ended', 'denied', 'expired', 'cancelled', 'failed'].includes(session.status)) {
+      setConnectingDesktopId(null)
+    }
+  }, [connectingDesktopId, sessions.data])
   // Isolation state derived from history (newest-first): isolated if the latest isolate is newer than any release.
   const lastIso = actions.data?.find((a) => a.command === 'device.isolate' && a.status === 'succeeded')
   const lastRel = actions.data?.find((a) => a.command === 'device.release' && a.status === 'succeeded')
@@ -133,7 +144,7 @@ export function RemotePanel({ device }: { device: Device }) {
               <Button size="sm" variant="outline" onClick={() => ask('device.shutdown', { message: 'Your IT administrator scheduled a shutdown. Save your work.' }, 'Power off the endpoint', 'Schedules a power-off with an on-screen warning. Unsaved work in open applications may be lost; the device goes offline.', true)}><PowerOff />Power off</Button>
               <Button size="sm" variant="outline" onClick={() => ask('device.logoff', {}, 'Log off the user', 'Ends the active interactive session, returning to the sign-in screen. Unsaved work in open applications may be lost.', true)}><UserX />Log off user</Button>
               <Button size="sm" onClick={() => { assist.reset(); setAssistOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Headset />Remote assistance</Button>
-              <Button size="sm" onClick={() => { desktop.reset(); setDesktopOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : 'Agent-driven control works on any Windows edition (including Home)'}><Monitor />Remote desktop</Button>
+              <Button size="sm" onClick={() => { desktop.reset(); desktop.mutate() }} loading={desktop.isPending || !!connectingDesktopId} disabled={!!open || !device.online || !!connectingDesktopId} title={!device.online ? 'Endpoint offline' : 'Agent-driven control works on any Windows edition (including Home)'}><Monitor />{connectingDesktopId ? 'Connecting…' : 'Connect'}</Button>
               {canShell && <Button size="sm" variant="outline" onClick={() => { shell.reset(); setShellOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Terminal />Live-response shell</Button>}
               {canIsolate && (isolated
                 ? <Button size="sm" variant="primary" onClick={() => ask('device.release', {}, 'Release from isolation', 'Restores normal network access on the endpoint and removes the containment firewall rules.')}><ShieldOff />Release isolation</Button>
@@ -247,16 +258,6 @@ export function RemotePanel({ device }: { device: Device }) {
           <Field label="Maximum duration (minutes)" htmlFor="am"><Input id="am" type="number" min={5} max={120} value={assistMinutes} onChange={(e) => setAssistMinutes(Number(e.target.value))} /></Field>
           <Field label="Confirm with your password" htmlFor="ap"><Input id="ap" type="password" required autoComplete="current-password" value={stepPw} onChange={(e) => setStepPw(e.target.value)} /></Field>
           <div className="flex justify-end"><Button type="submit" loading={assist.isPending}><Headset />Confirm &amp; send request</Button></div>
-        </form>
-      </Dialog>
-
-      <Dialog open={desktopOpen} onOpenChange={(o) => !o && reset()} title="Start remote desktop"
-        description="The Cage agent shares and controls the active desktop over its outbound relay. It works across networks and on Windows Home without enabling native RDP. A visible session banner stays on the endpoint, and the person there can end the session at any time.">
-        <form onSubmit={(e: FormEvent) => { e.preventDefault(); desktop.mutate() }} className="space-y-3">
-          {desktop.error && <Alert>{describeError(desktop.error)}</Alert>}
-          <Field label="Reason (audited)" htmlFor="rr2"><Input id="rr2" required minLength={5} maxLength={500} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-          <Field label="Maximum duration (minutes)" htmlFor="rm"><Input id="rm" type="number" min={5} max={120} value={assistMinutes} onChange={(e) => setAssistMinutes(Number(e.target.value))} /></Field>
-          <div className="flex justify-end"><Button type="submit" loading={desktop.isPending}><Monitor />Start remote desktop</Button></div>
         </form>
       </Dialog>
 
