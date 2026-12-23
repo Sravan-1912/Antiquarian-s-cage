@@ -3,7 +3,7 @@
 // existing endpoint relay as the operator, decodes RDP, and emits the reference mstsc.js protocol.
 const http = require('http');
 const { Duplex } = require('stream');
-const WebSocket = require('ws');
+const WebSocket = require('./ws');
 const rdp = require('./vendor');
 
 const port = Number(process.env.CAGE_RDP_GATEWAY_PORT || 8765);

@@ -3,5 +3,5 @@
   "private": true,
   "version": "1.0.0",
   "license": "GPL-3.0-or-later",
-  "dependencies": { "ws": "8.18.0" }
+  "description": "MeshCentral node-rdpjs browser gateway; ws is bundled under its MIT license."
 }
