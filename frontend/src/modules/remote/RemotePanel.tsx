@@ -51,6 +51,7 @@ export function RemotePanel({ device }: { device: Device }) {
   const [termSession, setTermSession] = useState<string | null>(null)
   const [screenSession, setScreenSession] = useState<string | null>(null)
   const [connectingDesktopId, setConnectingDesktopId] = useState<string | null>(null)
+  const [desktopNotice, setDesktopNotice] = useState<string | null>(null)
   const [assistMinutes, setAssistMinutes] = useState(30)
 
   const actions = useQuery({ queryKey: ['device', device.id, 'actions'], queryFn: () => api.get<RemoteAction[]>(`/devices/${device.id}/actions`), refetchInterval: 5_000 })
@@ -98,6 +99,7 @@ export function RemotePanel({ device }: { device: Device }) {
       setConnectingDesktopId(null)
     } else if (['ended', 'denied', 'expired', 'cancelled', 'failed'].includes(session.status)) {
       setConnectingDesktopId(null)
+      setDesktopNotice(session.end_reason || `The endpoint could not start the desktop session (${session.status}).`)
     }
   }, [connectingDesktopId, sessions.data])
   // Isolation state derived from history (newest-first): isolated if the latest isolate is newer than any release.
@@ -144,13 +146,14 @@ export function RemotePanel({ device }: { device: Device }) {
               <Button size="sm" variant="outline" onClick={() => ask('device.shutdown', { message: 'Your IT administrator scheduled a shutdown. Save your work.' }, 'Power off the endpoint', 'Schedules a power-off with an on-screen warning. Unsaved work in open applications may be lost; the device goes offline.', true)}><PowerOff />Power off</Button>
               <Button size="sm" variant="outline" onClick={() => ask('device.logoff', {}, 'Log off the user', 'Ends the active interactive session, returning to the sign-in screen. Unsaved work in open applications may be lost.', true)}><UserX />Log off user</Button>
               <Button size="sm" onClick={() => { assist.reset(); setAssistOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Headset />Remote assistance</Button>
-              <Button size="sm" onClick={() => { desktop.reset(); desktop.mutate() }} loading={desktop.isPending || !!connectingDesktopId} disabled={!!open || !device.online || !!connectingDesktopId} title={!device.online ? 'Endpoint offline' : 'Agent-driven control works on any Windows edition (including Home)'}><Monitor />{connectingDesktopId ? 'Connecting…' : 'Connect'}</Button>
+              <Button size="sm" onClick={() => { setDesktopNotice(null); desktop.reset(); desktop.mutate() }} loading={desktop.isPending || !!connectingDesktopId} disabled={!!open || !device.online || !!connectingDesktopId} title={!device.online ? 'Endpoint offline' : 'Agent-driven control works on any Windows edition (including Home)'}><Monitor />{connectingDesktopId ? 'Connecting…' : 'Connect'}</Button>
               {canShell && <Button size="sm" variant="outline" onClick={() => { shell.reset(); setShellOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Terminal />Live-response shell</Button>}
               {canIsolate && (isolated
                 ? <Button size="sm" variant="primary" onClick={() => ask('device.release', {}, 'Release from isolation', 'Restores normal network access on the endpoint and removes the containment firewall rules.')}><ShieldOff />Release isolation</Button>
                 : <Button size="sm" variant="danger" onClick={() => ask('device.isolate', {}, 'Network-isolate the endpoint', 'Contains the endpoint: blocks all traffic except the management channel so you can still release it. Use for a suspected compromise.', true)} disabled={!device.online} title={!device.online ? 'Endpoint offline' : undefined}><ShieldOff />Isolate</Button>)}
             </div>
           )}
+          {(desktop.error || desktopNotice) && <div className="mx-4 mb-3"><Alert tone="danger">{desktop.error ? describeError(desktop.error) : desktopNotice}</Alert></div>}
           <div className="border-t border-ink-700 px-4 py-3">
             <div className="mb-2 text-xs font-medium text-silver-500">Live status {latestInspect && <span className="font-normal">· {relativeTime(latestInspect.completed_at ?? latestInspect.issued_at)}</span>}</div>
             {!latestInspect ? <p className="text-xs text-silver-600">Run “Inspect status” to collect a live snapshot.</p> : (
