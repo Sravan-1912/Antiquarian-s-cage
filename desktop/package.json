@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Antiquarian's Cage — endpoint management console, as an installable desktop app.",
   "author": "Antiquarian's Cage",
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -33,6 +33,14 @@
       {
         "from": "../backend/dist/cage-backend",
         "to": "cage-backend"
+      },
+      {
+        "from": "../backend/browser_rdp",
+        "to": "browser-rdp"
+      },
+      {
+        "from": "node_modules/ws",
+        "to": "browser-rdp/node_modules/ws"
       }
     ],
     "win": {

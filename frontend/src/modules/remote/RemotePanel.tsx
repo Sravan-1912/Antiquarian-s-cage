@@ -10,6 +10,7 @@ import { formatDateTime, relativeTime } from '@/utils/format'
 import { SessionStatusBadge, TerminateButton } from './shared'
 import { ShellTerminal } from './ShellTerminal'
 import { ScreenViewer } from './ScreenViewer'
+import { BrowserRdpViewer } from './BrowserRdpViewer'
 
 const LABEL: Record<string, string> = {
   'device.inspect': 'Status inspection', 'device.lock': 'Remote lock', 'device.restart': 'Remote restart',
@@ -52,8 +53,8 @@ export function RemotePanel({ device }: { device: Device }) {
   const [screenOpen, setScreenOpen] = useState(false)
   const [termSession, setTermSession] = useState<string | null>(null)
   const [screenSession, setScreenSession] = useState<string | null>(null)
+  const [rdpSession, setRdpSession] = useState<string | null>(null)
   const [assistMinutes, setAssistMinutes] = useState(30)
-  const [rdpConnectMsg, setRdpConnectMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null)
 
   const actions = useQuery({ queryKey: ['device', device.id, 'actions'], queryFn: () => api.get<RemoteAction[]>(`/devices/${device.id}/actions`), refetchInterval: 5_000 })
   const sessions = useQuery({ queryKey: ['device', device.id, 'sessions'], queryFn: () => api.get<RemoteSession[]>(`/remote-sessions?device_id=${device.id}&limit=10`), refetchInterval: 5_000 })
@@ -90,17 +91,6 @@ export function RemotePanel({ device }: { device: Device }) {
     mutationFn: async () => api.post<RemoteSession>(`/devices/${device.id}/screen`, { reason, max_minutes: assistMinutes }),
     onSuccess: () => { refresh(); reset() },
   })
-  const rdpConnect = useMutation({
-    mutationFn: async (sessionId: string) => {
-      const bridge = (window as unknown as { cageRdp?: { connect: (i: unknown) => Promise<unknown> } }).cageRdp
-      if (!bridge?.connect) throw new Error('Remote Desktop connect runs in the installed desktop app. Open this console in the Antiquarian’s Cage desktop app.')
-      const t = await api.post<{ operator_token: string; tunnel_path: string; endpoint_public_key: string | null }>(`/remote-sessions/${sessionId}/rdp-connect`)
-      // endpointPublicKey enables the end-to-end encrypted (zero-knowledge) relay in the desktop helper.
-      await bridge.connect({ sessionId, token: t.operator_token, tunnelPath: t.tunnel_path, endpointPublicKey: t.endpoint_public_key })
-    },
-    onSuccess: () => setRdpConnectMsg({ tone: 'success', text: 'Opening Remote Desktop… the connection is tunnelled through the server.' }),
-    onError: (e) => setRdpConnectMsg({ tone: 'danger', text: describeError(e) }),
-  })
 
   const latestInspect = actions.data?.find((a) => a.command === 'device.inspect' && a.status === 'succeeded')
   const st = (latestInspect?.result.current_state ?? {}) as InspectState
@@ -127,7 +117,7 @@ export function RemotePanel({ device }: { device: Device }) {
               {open.expires_at && ` · ends ${formatDateTime(open.expires_at)}`}{open.status === 'requested' && ' · waiting for the endpoint'}</span>
             <div className="flex items-center gap-2">
               {open.mode === 'rdp' && open.status === 'active' && remote && (
-                <Button size="sm" variant="primary" loading={rdpConnect.isPending} onClick={() => { setRdpConnectMsg(null); rdpConnect.mutate(open.id) }}><Monitor />Connect</Button>
+                <Button size="sm" variant="primary" onClick={() => setRdpSession(open.id)}><Monitor />Connect in browser</Button>
               )}
               {open.mode === 'shell' && open.status === 'active' && canShell && (
                 <Button size="sm" variant="primary" onClick={() => setTermSession(open.id)}><Terminal />Open terminal</Button>
@@ -140,7 +130,6 @@ export function RemotePanel({ device }: { device: Device }) {
           </div>
         </Alert>
       )}
-      {rdpConnectMsg && <Alert tone={rdpConnectMsg.tone}>{rdpConnectMsg.text}</Alert>}
       <div className="grid gap-4 xl:grid-cols-2 [&>*]:min-w-0">
         <Card>
           <CardHeader title="Remote administration" description="Allowlisted, signed, short-lived commands. Every action needs a reason and is audited." />
@@ -310,6 +299,7 @@ export function RemotePanel({ device }: { device: Device }) {
 
       {termSession && <ShellTerminal sessionId={termSession} hostname={device.hostname} onClose={() => setTermSession(null)} />}
       {screenSession && <ScreenViewer sessionId={screenSession} hostname={device.hostname} onClose={() => setScreenSession(null)} />}
+      {rdpSession && <BrowserRdpViewer sessionId={rdpSession} hostname={device.hostname} onClose={() => setRdpSession(null)} />}
     </div>
   )
 }

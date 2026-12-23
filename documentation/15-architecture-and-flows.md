@@ -20,12 +20,13 @@ a separate **broker** running as SYSTEM/root, so the network-facing agent stays 
 graph TD
   subgraph Operators
     C["Web console (SPA)"]
-    D["Desktop app (Electron)<br/>launches mstsc for RDP"]
+    D["Desktop app (Electron)<br/>hosts browser RDP canvas"]
   end
   subgraph Backend["Backend (FastAPI + uvicorn)"]
     API["REST API /api/v1"]
     AG["Agent channel /agent/v1<br/>(signed requests, mTLS in prod)"]
     RELAY["RDP/assist relay<br/>(WebSocket byte bridge)"]
+    RDPGW["Browser RDP gateway<br/>(GPLv3 node-rdpjs)"]
     SCH["Scheduler: alerts, anchors, email"]
     DB[("PostgreSQL / SQLite")]
     KV[("Redis — rate limiting")]
@@ -37,6 +38,8 @@ graph TD
 
   C -->|cookie session, RBAC| API
   D -->|same API| API
+  C -->|short-lived token, same-origin WS| RDPGW
+  RDPGW -->|operator-side WS| RELAY
   API --> DB
   AG --> DB
   SCH --> DB
@@ -164,14 +167,16 @@ sequenceDiagram
   else RDP host up
     Broker-->>Agent: succeeded
     Agent-)API: Dial out tunnel → wss://…/rdp/tunnel
-    Op->>API: Connect → dial out tunnel (operator side)
+    Op->>API: Connect in browser → short-lived operator token
+    Op->>RDPGW: Authenticated browser RDP WebSocket
+    RDPGW->>API: Join operator side of relay
     API->>API: Pair the two tunnels (stateless HMAC tokens)
-    Op->>Agent: mstsc ↔ relay ↔ 127.0.0.1:3389
+    RDPGW->>Agent: Decode RDP ↔ relay ↔ 127.0.0.1:3389
   end
 ```
 
-* **Windows Home can't host RDP** (no RDP server) — the broker detects this and returns a clear message instead of
-  a cryptic `mstsc` dialog. Use a **Pro/Enterprise** endpoint, or **Remote Assistance** below.
+* **Windows Home can't host RDP** (no RDP server) — the broker detects this and returns a clear message. Use a
+  **Pro/Enterprise** endpoint, or **Remote Assistance** below.
 * **Linux** uses **xrdp** as the host; the agent enables it directly (no broker) and shows the banner in the
   logged-in desktop session; it fails closed if there is no graphical session.
 

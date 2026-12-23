@@ -52,9 +52,10 @@ but it is *not* silent:
    enabled** — the session fails closed. There is no silent mode.
 3. The agent then opens an **outbound WebSocket tunnel to the backend** (`/agent/v1/rdp/tunnel`) and bridges it to its
    local `127.0.0.1:3389`.
-4. In the console, **Connect** mints a one-time operator token (`/remote-sessions/{id}/rdp-connect`) and the desktop app
-   opens a matching outbound tunnel (`/api/v1/rdp/tunnel`), exposes a local port, and launches `mstsc` at it.
-5. The backend **relay** copies bytes between the two tunnels (it never interprets RDP). Because **both ends dial out**,
+4. In the console, **Connect in browser** mints a short-lived operator token (`/remote-sessions/{id}/rdp-connect`).
+   The browser opens the same-origin `/api/v1/rdp/browser` WebSocket. The local browser RDP gateway joins the endpoint
+   relay with that token and uses the GPLv3 node-rdpjs engine to decode the RDP stream into the canvas viewer.
+5. The backend relay copies bytes between the endpoint and the gateway. Because **both ends dial out**,
    this works across any network — home Wi-Fi, mobile, another office — with **no VPN and no inbound firewall rule** on
    either side.
 6. The session ends when: the person at the endpoint clicks *End session*; the operator ends it in the console (signed
@@ -66,9 +67,9 @@ but it is *not* silent:
 * The endpoints and the operator must reach the **same backend**. For devices on different networks that means a
   **publicly reachable (cloud) backend** (see `13-cloud-deployment.md`) — the agents dial out to it for heartbeats and
   for the RDP tunnel. The desktop app's default **loopback** backend is for a single local machine only.
-* The admin uses the **installed desktop app** to connect (it provides the local tunnel + `mstsc`). Point it at the
-  shared backend with `CAGE_REMOTE_BACKEND_URL=https://your-backend` instead of its bundled local one. A plain browser
-  cannot open the local tunnel, so **Connect** there explains that the desktop app is required.
+* The admin can connect from the **browser console or installed desktop app**. The app's local backend bundles the
+  gateway alongside Electron's Node runtime. For cloud deployments, the API container installs Node.js and runs the
+  gateway beside the Python API.
 * The relay pairs the two tunnels **in one process**, so run a single backend instance (or sticky-route the two
   `/rdp/tunnel` paths of a session to the same instance).
 
@@ -85,7 +86,7 @@ but it is *not* silent:
 * **Session-0 caveat:** if the agent cannot show the banner (a Windows **service** in session 0, or no graphical session
   on Linux), no RDP session starts. The auto-start installer runs the agent as an **elevated logon task** in the user
   session precisely so the banner works — see [`14-desktop-app.md`](14-desktop-app.md).
-* The full path (enable → banner → tunnel → relay → `mstsc` → disable) is **security-sensitive** (it toggles RDP and the
+* The full path (enable → banner → tunnel → relay → browser RDP → disable) is **security-sensitive** (it toggles RDP and the
   firewall) and should be tested on isolated VMs before relying on it.
 * Between the banner closing and the server-issued `rdp.end` there is a brief window before RDP is disabled (seconds),
   the same round-trip the assistance cleanup uses.

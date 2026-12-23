@@ -71,16 +71,15 @@ friends'/colleagues' devices need to enrol over the internet.
 ## Connecting the desktop app to a hosted backend (for RDP across networks)
 
 By default the app runs its **own loopback backend**. To use it as an operator console against a **shared/cloud**
-backend — which is also what lets you click **Connect** to launch `mstsc` for a cross-network RDP session — launch it
-with the backend URL set:
+backend, launch it with the backend URL set:
 
 ```powershell
 setx CAGE_REMOTE_BACKEND_URL "https://your-backend"   # once; then relaunch the app from the Start Menu
 ```
 
-The app then loads the cloud console *and* keeps the local `mstsc` bridge (`window.cageRdp`). A plain browser has no such
-bridge, so **Connect** in a browser explains that the desktop app is required. See
-[`07-remote-administration.md`](07-remote-administration.md).
+Browser RDP runs through the authenticated gateway on the shared backend. In local-backend mode, the packaged Electron
+Node runtime starts the gateway beside the bundled API. See [`07-remote-administration.md`](07-remote-administration.md).
+
 
 ## Endpoint auto-start (agent + broker as background services)
 

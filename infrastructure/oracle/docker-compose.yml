@@ -50,6 +50,7 @@ services:
       TRUST_PROXY_HEADERS: "true"                       # honour X-Real-IP set by Caddy (rate limiting)
       SCHEDULER_ENABLED: "true"
       PORT: "8000"
+      CAGE_RDP_RELAY_URL: ws://127.0.0.1:8000/api/v1/rdp/tunnel
       PUBLIC_BASE_URL: https://${CAGE_DOMAIN:?set CAGE_DOMAIN in .env}
       ALLOWED_ORIGINS: '["https://${CAGE_DOMAIN}"]'
       DATABASE_URL: postgresql+psycopg://cage:${POSTGRES_PASSWORD}@postgres:5432/antiquarians_cage

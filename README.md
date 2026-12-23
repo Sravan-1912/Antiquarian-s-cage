@@ -82,7 +82,7 @@ See `documentation/06-policy-recovery.md` for rollback and manual recovery per p
 | Area | What works |
 |---|---|
 | Remote actions | Status inspection, lock, restart (warned, cancellable), cancel restart, **power off**, **log off**, disable/enable local account, remove from Administrators — signed, allowlisted, schema-checked by server, agent and broker; last-admin protection |
-| Remote Desktop | **Unattended RDP tunnelled over the relay — works across any network, no VPN, no inbound hole.** Mandatory on-screen banner (fail closed); broker enables native Windows RDP (or **xrdp** on Linux) and verifies a host came up (Windows **Home** can't host RDP → clear message); connect `mstsc` from the desktop app |
+| Remote Desktop | **Unattended browser RDP tunnelled over the relay — works across any network, no VPN, no inbound hole.** Mandatory on-screen banner (fail closed); broker enables native Windows RDP (or **xrdp** on Linux) and verifies the host; the GPLv3 browser gateway handles RDP inside the audited session |
 | Remote assistance | Consent prompt by default, always-on-top indicator with End button, Quick Assist launched only after consent, maximum duration, termination from either side, server + endpoint expiry, verified cleanup with privileged fallback, full audit trail |
 | Console | Remote administration panel and local-accounts view per endpoint, action and session history, Remote sessions page, organisation remote-assistance policy (consent, max duration, IT Support access) |
 

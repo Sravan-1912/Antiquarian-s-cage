@@ -17,12 +17,15 @@ RUN npm run build
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 SPA_DIR=/app/spa
 WORKDIR /app
-RUN useradd --system --uid 10001 --home /app cage
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home /app cage
 COPY backend/requirements.txt .
 RUN pip install -r requirements.txt
 COPY --chown=cage:cage backend/app ./app
 COPY --chown=cage:cage backend/migrations ./migrations
 COPY --chown=cage:cage backend/alembic.ini .
+COPY --chown=cage:cage backend/browser_rdp ./browser_rdp
+RUN cd /app/browser_rdp && npm install --omit=dev --no-audit --no-fund
 COPY --from=frontend --chown=cage:cage /src/dist ./spa
 # Device CA, command-signing and OIDC keys live here. Mount a PERSISTENT, backed-up volume (see the compose file)
 # so enrolled endpoints survive restarts and redeploys.

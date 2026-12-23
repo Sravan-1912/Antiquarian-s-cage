@@ -34,6 +34,9 @@ async def lifespan(_: FastAPI):
     get_signing_key()  # and the command-signing key
     get_oidc_key()  # and the OIDC token-signing key
     scheduler = None
+    from app.services import browser_rdp
+    if get_settings().environment != "test":
+        browser_rdp.start()
     if get_settings().scheduler_enabled and get_settings().environment != "test":
         from app.workers.tasks import Scheduler
         scheduler = Scheduler()
@@ -42,6 +45,8 @@ async def lifespan(_: FastAPI):
     yield
     if scheduler:
         scheduler.shutdown()
+    if get_settings().environment != "test":
+        browser_rdp.stop()
 
 
 def create_app() -> FastAPI:

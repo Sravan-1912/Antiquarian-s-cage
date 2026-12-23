@@ -22,6 +22,7 @@ datas = [
     ("migrations", "migrations"),
     ("alembic.ini", "."),
     ("../frontend/dist", "spa"),
+    ("browser_rdp", "browser_rdp"),
 ]
 datas += collect_data_files("webauthn")             # py_webauthn metadata/assets
 

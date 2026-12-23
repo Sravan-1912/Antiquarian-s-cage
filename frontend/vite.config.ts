@@ -16,7 +16,7 @@ export default defineConfig({
     allowedHosts: true,  // dev: accept the Cloudflare quick-tunnel hostname (*.trycloudflare.com)
     // Proxy both the console API (/api) and the agent channel (/agent) to the backend, so one tunnel origin serves
     // the browser console and remote endpoint agents (dev only; production nginx does the same).
-    proxy: { '/api': { target: API_TARGET, changeOrigin: false }, '/agent': { target: API_TARGET, changeOrigin: false } },
+    proxy: { '/api': { target: API_TARGET, changeOrigin: false, ws: true }, '/agent': { target: API_TARGET, changeOrigin: false, ws: true } },
   },
   build: { sourcemap: false, outDir: 'dist' },
   test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'] },

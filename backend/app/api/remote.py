@@ -111,8 +111,7 @@ def request_rdp(device_id: uuid.UUID, body: s.RdpRequest, ctx: AuthContext = Dep
 
 @router.post("/remote-sessions/{session_id}/rdp-connect")
 def rdp_connect(session_id: uuid.UUID, ctx: AuthContext = Depends(REMOTE), db: Session = Depends(get_db)):
-    """Mint a short-lived operator token for the RDP relay. The operator's local helper uses it to open the tunnel
-    WebSocket and reach the endpoint's Remote Desktop across any network (no VPN). RBAC + admin isolation apply."""
+    """Mint a short-lived operator token for the browser RDP gateway. RBAC + admin isolation apply."""
     sess = db.get(RemoteSession, session_id)
     if sess is None:
         raise HTTPException(404, "Session not found")
@@ -120,17 +119,53 @@ def rdp_connect(session_id: uuid.UUID, ctx: AuthContext = Depends(REMOTE), db: S
     if sess.mode != "rdp" or sess.status != "active":
         raise HTTPException(409, "No active remote-desktop session for this endpoint")
     from app.services.rdp_relay import mint_token
-    # The endpoint's active device public key lets the operator's helper VERIFY the end-to-end (zero-knowledge relay)
-    # handshake signature, so a tampering relay cannot substitute its own key. The relay itself never sees the session.
-    cert = db.scalar(select(DeviceCertificate).where(DeviceCertificate.device_id == sess.device_id,
-                                                     DeviceCertificate.status == "active")
-                     .order_by(DeviceCertificate.created_at.desc()).limit(1))
     audit.record(db, ctx.user.organization_id, ctx.actor, "remote.rdp_connect", target_type="device",
                  target_id=sess.device_id, target_label=None, metadata={"session_id": str(sess.id)})
     db.commit()
     return {"session_id": str(sess.id), "operator_token": mint_token(str(sess.id), "operator"),
-            "tunnel_path": "/api/v1/rdp/tunnel",
-            "endpoint_public_key": cert.public_key_pem if cert else None}
+            "tunnel_path": "/api/v1/rdp/browser"}
+
+
+@router.websocket("/rdp/browser")
+async def rdp_browser(ws: WebSocket, session: str, token: str):
+    """Proxy a short-lived, REST-minted operator token to the local browser RDP protocol gateway."""
+    from app.services.rdp_relay import verify_token
+    if not verify_token(token, session, "operator"):
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    import asyncio
+    import websockets
+    local = f"ws://127.0.0.1:8765/browser?session={session}&token={token}"
+    try:
+        async with websockets.connect(local, max_size=None, open_timeout=10) as gateway:
+            async def browser_to_gateway():
+                while True:
+                    item = await ws.receive()
+                    if item["type"] == "websocket.disconnect":
+                        return
+                    if item.get("text") is not None:
+                        await gateway.send(item["text"])
+                    elif item.get("bytes") is not None:
+                        await gateway.send(item["bytes"])
+
+            async def gateway_to_browser():
+                async for item in gateway:
+                    if isinstance(item, str):
+                        await ws.send_text(item)
+                    else:
+                        await ws.send_bytes(item)
+
+            tasks = {asyncio.create_task(browser_to_gateway()), asyncio.create_task(gateway_to_browser())}
+            _done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    except Exception:
+        try:
+            await ws.close(code=1011, reason="Browser RDP gateway unavailable")
+        except Exception:
+            pass
 
 
 @router.post("/devices/{device_id}/shell", response_model=s.SessionOut, status_code=201,

@@ -1,11 +1,12 @@
-"""In-process relay that tunnels a Remote Desktop (RDP) TCP stream between an endpoint and an operator so it works
-across any network, with no VPN and no inbound firewall rules on either side.
+"""In-process relay that tunnels a Remote Desktop (RDP) TCP stream between an endpoint and the browser gateway so it
+works across any network, with no VPN and no inbound firewall rules on either side.
 
 Both ends dial OUT to the backend over WebSocket (so NAT/firewalls don't matter):
 
-    mstsc  <--TCP-->  operator helper  <--WS-->  backend relay  <--WS-->  endpoint agent  <--TCP-->  127.0.0.1:3389
+    browser canvas  <--WS-->  RDP gateway  <--WS-->  backend relay  <--WS-->  endpoint agent  <--TCP-->  127.0.0.1:3389
 
-The relay only ever copies bytes between the two authenticated sockets of one session; it never interprets RDP.
+The relay only copies bytes between the authenticated endpoint and gateway sockets of one session; the GPLv3 gateway
+decodes the RDP stream and renders it for the browser.
 
 Authorisation is a short-lived, stateless HMAC token bound to (session_id, side): the endpoint token is handed to
 the agent inside the signed `rdp.start` job; the operator token is minted by an authenticated REST call once the
