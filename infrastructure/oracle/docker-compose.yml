@@ -78,7 +78,10 @@ services:
   meshcentral:
     image: ghcr.io/ylianst/meshcentral:1.3.2
     restart: unless-stopped
+    # The persisted meshcentraldata/config.json is authoritative. Keep dynamic config
+    # disabled so environment defaults cannot rewrite an existing config on restart.
     environment:
+      DYNAMIC_CONFIG: "false"
       HOSTNAME: mesh.antiquariancage.duckdns.org
       PORT: "443"
       REDIR_PORT: "0"
@@ -95,7 +98,9 @@ services:
       - meshcentralfiles:/opt/meshcentral/meshcentral-files
       - meshcentralweb:/opt/meshcentral/meshcentral-web
       - meshcentralbackups:/opt/meshcentral/meshcentral-backups
-    networks: [internal]
+    networks:
+      meshproxy:
+        ipv4_address: 172.30.42.3
 
   caddy:
     image: caddy:2-alpine
@@ -113,7 +118,10 @@ services:
     depends_on:
       web: { condition: service_started }
       meshcentral: { condition: service_started }
-    networks: [internal]
+    networks:
+      internal: {}
+      meshproxy:
+        ipv4_address: 172.30.42.2
 
 volumes:
   pgdata:
@@ -129,3 +137,7 @@ volumes:
 
 networks:
   internal:
+  meshproxy:
+    ipam:
+      config:
+        - subnet: 172.30.42.0/29

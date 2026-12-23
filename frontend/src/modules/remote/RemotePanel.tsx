@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Headset, Lock, Monitor, Power, PowerOff, ShieldOff, Terminal, UserCheck, UserX } from 'lucide-react'
+import { Activity, ExternalLink, Headset, Lock, Monitor, Power, PowerOff, ShieldOff, Terminal, UserCheck, UserX } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, Field, Input, Spinner } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { useAuth } from '@/hooks/useAuth'
@@ -10,6 +10,15 @@ import { formatDateTime, relativeTime } from '@/utils/format'
 import { SessionStatusBadge, TerminateButton } from './shared'
 import { ShellTerminal } from './ShellTerminal'
 import { ScreenViewer } from './ScreenViewer'
+
+const MESH_CENTRAL_URL = 'https://mesh.antiquariancage.duckdns.org/'
+
+function openMeshCentral(hostname: string) {
+  const url = new URL(MESH_CENTRAL_URL)
+  url.searchParams.set('viewmode', '11')
+  url.searchParams.set('gotodevicername', hostname)
+  window.open(url.toString(), '_blank', 'noopener,noreferrer')
+}
 
 const LABEL: Record<string, string> = {
   'device.inspect': 'Status inspection', 'device.lock': 'Remote lock', 'device.restart': 'Remote restart',
@@ -146,7 +155,8 @@ export function RemotePanel({ device }: { device: Device }) {
               <Button size="sm" variant="outline" onClick={() => ask('device.shutdown', { message: 'Your IT administrator scheduled a shutdown. Save your work.' }, 'Power off the endpoint', 'Schedules a power-off with an on-screen warning. Unsaved work in open applications may be lost; the device goes offline.', true)}><PowerOff />Power off</Button>
               <Button size="sm" variant="outline" onClick={() => ask('device.logoff', {}, 'Log off the user', 'Ends the active interactive session, returning to the sign-in screen. Unsaved work in open applications may be lost.', true)}><UserX />Log off user</Button>
               <Button size="sm" onClick={() => { assist.reset(); setAssistOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Headset />Remote assistance</Button>
-              <Button size="sm" onClick={() => { setDesktopNotice(null); desktop.reset(); desktop.mutate() }} loading={desktop.isPending || !!connectingDesktopId} disabled={!!open || !device.online || !!connectingDesktopId} title={!device.online ? 'Endpoint offline' : 'Agent-driven control works on any Windows edition (including Home)'}><Monitor />{connectingDesktopId ? 'Connecting…' : 'Connect'}</Button>
+              <Button size="sm" onClick={() => openMeshCentral(device.hostname)} title="Open this hostname in MeshCentral. Requires its MeshCentral agent and a MeshCentral sign-in."><ExternalLink />Connect</Button>
+              <Button size="sm" variant="outline" onClick={() => { setDesktopNotice(null); desktop.reset(); desktop.mutate() }} loading={desktop.isPending || !!connectingDesktopId} disabled={!!open || !device.online || !!connectingDesktopId} title={!device.online ? 'Endpoint offline' : 'Uses Cage remote screen; works on Windows Home and across networks'}><Monitor />{connectingDesktopId ? 'Connecting…' : 'Cage screen'}</Button>
               {canShell && <Button size="sm" variant="outline" onClick={() => { shell.reset(); setShellOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Terminal />Live-response shell</Button>}
               {canIsolate && (isolated
                 ? <Button size="sm" variant="primary" onClick={() => ask('device.release', {}, 'Release from isolation', 'Restores normal network access on the endpoint and removes the containment firewall rules.')}><ShieldOff />Release isolation</Button>
