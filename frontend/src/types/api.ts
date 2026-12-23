@@ -231,6 +231,21 @@ export interface EnrollmentToken {
   token?: string
 }
 
+export interface AgentPackageInfo {
+  available: boolean
+  filename?: string | null
+  version?: string | null
+  size_bytes?: number | null
+}
+
+export interface AgentPackageLink {
+  download_url: string
+  filename: string
+  version: string
+  size_bytes: number
+  expires_at: string
+}
+
 export interface EndpointSummary {
   available: true
   enrolled: number

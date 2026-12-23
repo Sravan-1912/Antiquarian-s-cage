@@ -49,6 +49,23 @@ class EnrollResponse(BaseModel):
     command_public_key: str  # Ed25519, base64 — the agent pins this to verify signed commands
 
 
+class AgentPackageInfo(BaseModel):
+    """Metadata about the newest endpoint agent package the server can offer, for the console UI."""
+    available: bool
+    filename: str | None = None
+    version: str | None = None
+    size_bytes: int | None = None
+
+
+class AgentPackageLink(BaseModel):
+    """A freshly minted, short-lived link to download the latest agent package (shareable)."""
+    download_url: str
+    filename: str
+    version: str
+    size_bytes: int
+    expires_at: datetime
+
+
 class HeartbeatRequest(_Strict):
     agent_version: Tiny
     uptime_seconds: int | None = Field(default=None, ge=0, le=10 * 365 * 86400)

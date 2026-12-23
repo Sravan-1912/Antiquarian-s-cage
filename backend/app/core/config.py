@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     offline_threshold_seconds: int = 180
     inventory_interval_seconds: int = 3600
     enrollment_token_max_minutes: int = 1440
+    # Directory holding prebuilt endpoint agent packages (cage-agent-endpoint-<version>.zip) that the console offers
+    # for download/share. In production a host folder is mounted read-only here; unset = feature reports none available.
+    agent_dist_dir: str | None = None
+    agent_package_link_ttl_minutes: int = 1440  # validity window for a shared agent-package download link
     device_cert_days: int = 90
     device_cert_renew_before_days: int = 30
     device_ca_dir: str = "var/pki"

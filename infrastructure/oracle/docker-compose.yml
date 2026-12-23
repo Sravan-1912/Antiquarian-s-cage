@@ -57,9 +57,11 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       DEVICE_CA_DIR: /app/var/pki
       AUDIT_ANCHOR_DIR: /app/anchors
+      AGENT_DIST_DIR: /app/agent-dist                   # console offers the newest cage-agent-endpoint-*.zip from here
     volumes:
       - cagekeys:/app/var                              # device CA + command-signing keys — PERSISTENT; back this up
       - cageanchors:/app/anchors                       # audit anchors
+      - ./agent-dist:/app/agent-dist:ro                # drop cage-agent-endpoint-<version>.zip here to offer it in the console
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=3).status==200 else 1)\""]
       interval: 15s

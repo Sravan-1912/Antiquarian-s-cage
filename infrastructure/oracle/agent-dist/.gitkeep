@@ -1,0 +1,3 @@
+# Drop prebuilt endpoint agent packages here: cage-agent-endpoint-<version>.zip
+# The web container mounts this read-only at /app/agent-dist (AGENT_DIST_DIR).
+# The console's "Get agent files" section serves the highest-versioned zip in this folder.
