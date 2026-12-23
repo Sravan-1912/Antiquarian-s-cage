@@ -22,3 +22,12 @@
 		flush_interval -1
 	}
 }
+
+mesh.antiquariancage.duckdns.org {
+	encode zstd gzip
+
+	reverse_proxy meshcentral:443 {
+		header_up X-Real-IP {remote_host}
+		flush_interval -1
+	}
+}

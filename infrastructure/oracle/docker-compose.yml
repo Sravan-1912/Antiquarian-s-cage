@@ -75,6 +75,28 @@ services:
     networks: [internal]
     # No published ports: only Caddy (same network) reaches it.
 
+  meshcentral:
+    image: ghcr.io/ylianst/meshcentral:1.3.2
+    restart: unless-stopped
+    environment:
+      HOSTNAME: mesh.antiquariancage.duckdns.org
+      PORT: "443"
+      REDIR_PORT: "0"
+      TLS_OFFLOAD: "true"
+      REVERSE_PROXY: https://mesh.antiquariancage.duckdns.org
+      REVERSE_PROXY_TLS_PORT: "443"
+      ALLOW_NEW_ACCOUNTS: "false"
+      ALLOW_PLUGINS: "false"
+      LOCAL_SESSION_RECORDING: "false"
+      WEBRTC: "false"
+      IFRAME: "true"
+    volumes:
+      - meshcentraldata:/opt/meshcentral/meshcentral-data
+      - meshcentralfiles:/opt/meshcentral/meshcentral-files
+      - meshcentralweb:/opt/meshcentral/meshcentral-web
+      - meshcentralbackups:/opt/meshcentral/meshcentral-backups
+    networks: [internal]
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -90,6 +112,7 @@ services:
       - caddyconfig:/config
     depends_on:
       web: { condition: service_started }
+      meshcentral: { condition: service_started }
     networks: [internal]
 
 volumes:
@@ -99,6 +122,10 @@ volumes:
   cageanchors:
   caddydata:
   caddyconfig:
+  meshcentraldata:
+  meshcentralfiles:
+  meshcentralweb:
+  meshcentralbackups:
 
 networks:
   internal:

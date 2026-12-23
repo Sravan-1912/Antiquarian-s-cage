@@ -86,3 +86,9 @@ cage-agent.exe enroll --server https://<CAGE_DOMAIN> --token XXXXX-XXXXX-XXXXX-X
 - **Email** (invites/alerts) needs an external SMTP relay — Oracle blocks outbound port 25. Add `SMTP_HOST`,
   `SMTP_PORT=587`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` to `.env` (a provider like SendGrid/Mailgun).
   Without it, email is simply disabled (allowed under `ALLOW_EDGE_TLS`).
+
+## MeshCentral KVM service
+
+The separate upstream MeshCentral service is available at `https://mesh.antiquariancage.duckdns.org`. It uses its own persistent volumes and runs behind Caddy; it does not use the customized reference agent. New account registration, plugins, WebRTC, and local session recording are disabled in the service configuration.
+
+Create the initial MeshCentral administrator account at that URL. Then create a separate operator account and assign it to a device group with remote control allowed and terminal/file access denied. Use that operator account for screen control. MeshCentral administrator accounts retain full server/device management rights, so do not use the initial administrator for ordinary remote sessions. Generate endpoint agents only from this Cage-owned MeshCentral server.
