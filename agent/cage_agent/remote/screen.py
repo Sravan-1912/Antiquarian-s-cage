@@ -244,6 +244,25 @@ async def _screen_bridge(ws, stop) -> None:
 
     cap = _Capturer()
     inj = _Injector(cap)
+    # Inject the operator's input on ONE dedicated thread that ONLY ever injects (it never captures). The agent runs as
+    # a hidden scheduled task, so a thread must bind to the live input desktop (SetThreadDesktop, via _bind_input_desktop)
+    # for SendInput/SetCursorPos to land on the desktop the user sees. Capture threads do bind — but injection used to
+    # run via asyncio.to_thread, which REUSES the same pool threads after they had created mss/GDI resources for a frame
+    # grab, and SetThreadDesktop fails on a thread that already owns windows/GDI. Injected input then went to the agent's
+    # own hidden desktop and the cursor never moved, even though the stream (read off the physical screen DC) looked fine.
+    # A clean injection-only thread can always rebind, and also follows lock/unlock + the UAC secure desktop per event.
+    import queue as _queue
+    inj_q: _queue.Queue = _queue.Queue(maxsize=512)
+
+    def _inject_loop() -> None:
+        while True:
+            ev = inj_q.get()
+            if ev is None:  # sentinel pushed on teardown
+                return
+            inj.handle(ev)  # handle() rebinds the input desktop first (Windows) before SendInput/SetCursorPos
+
+    inj_thread = threading.Thread(target=_inject_loop, name="screen-inject", daemon=True)
+    inj_thread.start()
     send_lock = asyncio.Lock()  # websockets send isn't safe to call concurrently — serialise frames/clipboard/files
     resend_meta = asyncio.Event()  # set when the operator switches monitor → send_frames emits a fresh meta frame
     uploads: dict[str, object] = {}  # upload id -> open file handle (operator → endpoint)
@@ -366,7 +385,10 @@ async def _screen_bridge(ws, stop) -> None:
                 continue
             t = ev.get("t")
             if t in ("m", "scroll", "k"):
-                await asyncio.to_thread(inj.handle, ev)
+                try:
+                    inj_q.put_nowait(ev)  # hand off to the dedicated injection thread (serialised, desktop-bound)
+                except _queue.Full:
+                    pass  # drop input under backpressure rather than stalling the receive loop
             elif t == "mon":
                 if cap.set_monitor(int(ev.get("i", cap.active))):
                     resend_meta.set()
@@ -407,6 +429,7 @@ async def _screen_bridge(ws, stop) -> None:
         await asyncio.gather(t1, t2, t3, return_exceptions=True)
         for uid in list(uploads):
             _ul_abort(uid)  # drop any half-finished upload if the session ends mid-transfer
+        inj_q.put(None)  # stop the dedicated injection thread
         cap.close()
 
 
