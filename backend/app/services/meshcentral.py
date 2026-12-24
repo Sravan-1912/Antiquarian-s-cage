@@ -372,6 +372,35 @@ def _first_device_group() -> tuple[str, str] | None:
     return None
 
 
+def configured_agent_download_url() -> str | None:
+    """Internal HTTPS URL to download the Windows x64 configured agent binary from MeshCentral.
+
+    The configured binary has server identity (cert, ServerID, MeshID) embedded in its PE certificate table,
+    so it connects on first run without needing a sidecar .msh file — unlike the generic meshagent.exe."""
+    grp = _first_device_group()
+    if not grp:
+        return None
+    b64_part = grp[0].split("//", 1)[1] if "//" in grp[0] else grp[0]
+    s = get_settings()
+    return f"https://localhost:{s.meshcentral_port}/meshagents?id=4&meshid={b64_part}"
+
+
+async def stream_configured_agent():
+    """Async generator that streams the configured agent binary from MeshCentral."""
+    grp = _first_device_group()
+    if not grp:
+        return
+    b64_part = grp[0].split("//", 1)[1] if "//" in grp[0] else grp[0]
+    path = f"/meshagents?id=4&meshid={b64_part}"
+    cookie = generate_login_cookie()
+    client = _get_client()
+    cookies = {"meshcentral": cookie} if cookie else {}
+    async with client.stream("GET", path, timeout=120.0, cookies=cookies) as resp:
+        resp.raise_for_status()
+        async for chunk in resp.aiter_bytes(chunk_size=65536):
+            yield chunk
+
+
 def agent_provisioning() -> dict | None:
     """MeshID + ServerID + group name an endpoint agent needs to build a valid meshagent.msh and connect silently.
 

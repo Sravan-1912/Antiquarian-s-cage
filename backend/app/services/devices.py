@@ -208,6 +208,8 @@ def record_heartbeat(db: Session, device: Device, cert: DeviceCertificate, req: 
             response["mesh_id"] = prov["mesh_id"]
             response["mesh_server_id"] = prov["mesh_server_id"]
             response["mesh_name"] = prov["mesh_name"]
+        if meshcentral.configured_agent_download_url():
+            response["mesh_agent_url"] = "/agent/v1/mesh-agent"
     db.commit()
     return response
 

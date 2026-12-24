@@ -59,7 +59,7 @@ def enroll(paths: AgentPaths, server_url: str, token: str, *, key_scope: str, al
     cfg.extra["command_public_key"] = resp.get("command_public_key")
     if resp.get("meshcentral_url"):
         cfg.extra["meshcentral_url"] = resp["meshcentral_url"]
-    for k in ("mesh_id", "mesh_server_id", "mesh_name"):
+    for k in ("mesh_id", "mesh_server_id", "mesh_name", "mesh_agent_url"):
         if resp.get(k):
             cfg.extra[k] = resp[k]
     cfg.heartbeat_interval_seconds = int(resp["heartbeat_interval_seconds"])
@@ -140,7 +140,7 @@ class Agent:
             self.cfg.extra["meshcentral_url"] = f"wss://{host}:{mesh_port}"
             mesh_changed = True
             log.info("meshcentral_url set from heartbeat: %s", self.cfg.extra["meshcentral_url"])
-        for k in ("mesh_id", "mesh_server_id", "mesh_name"):
+        for k in ("mesh_id", "mesh_server_id", "mesh_name", "mesh_agent_url"):
             v = resp.get(k)
             if v and self.cfg.extra.get(k) != v:
                 self.cfg.extra[k] = v
@@ -221,7 +221,7 @@ class Agent:
         log.info("device certificate renewed (valid until %s)", resp["not_after"])
 
     def _mesh_prov(self) -> dict:
-        return {k: self.cfg.extra.get(k) for k in ("mesh_id", "mesh_server_id", "mesh_name")}
+        return {k: self.cfg.extra.get(k) for k in ("mesh_id", "mesh_server_id", "mesh_name", "mesh_agent_url")}
 
     def run(self) -> int:
         log.info("agent %s started for device %s → %s", __version__, self.cfg.device_id, self.cfg.server_url)
@@ -236,7 +236,8 @@ class Agent:
         mesh_server_url = self.cfg.extra.get("meshcentral_url")
         if mesh_server_url:
             from cage_agent.remote.meshcentral import MeshAgentManager
-            mesh_agent = MeshAgentManager(self.paths.root, mesh_server_url, self._mesh_prov())
+            mesh_agent = MeshAgentManager(self.paths.root, mesh_server_url, self._mesh_prov(),
+                                          backend_url=self.cfg.server_url, client=self.client, key=self.key)
             mesh_agent.ensure()
         try:
             while not self.stop.is_set():
@@ -247,7 +248,8 @@ class Agent:
                     failures = 0
                     if mesh_agent is None and self.cfg.extra.get("meshcentral_url"):
                         from cage_agent.remote.meshcentral import MeshAgentManager
-                        mesh_agent = MeshAgentManager(self.paths.root, self.cfg.extra["meshcentral_url"], self._mesh_prov())
+                        mesh_agent = MeshAgentManager(self.paths.root, self.cfg.extra["meshcentral_url"], self._mesh_prov(),
+                                                      backend_url=self.cfg.server_url, client=self.client, key=self.key)
                         mesh_agent.ensure()
                     elif mesh_agent is not None:
                         mesh_agent.update_provisioning(self._mesh_prov())

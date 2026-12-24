@@ -52,6 +52,7 @@ class EnrollResponse(BaseModel):
     mesh_id: str | None = None
     mesh_server_id: str | None = None
     mesh_name: str | None = None
+    mesh_agent_url: str | None = None  # URL to download the configured meshagent.exe (server config baked in)
 
 
 class AgentPackageInfo(BaseModel):
@@ -91,6 +92,7 @@ class HeartbeatResponse(BaseModel):
     mesh_id: str | None = None
     mesh_server_id: str | None = None
     mesh_name: str | None = None
+    mesh_agent_url: str | None = None
 
 
 class CPUInfo(_Strict):

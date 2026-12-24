@@ -104,6 +104,7 @@ async def enroll(request: Request, db: Session = Depends(get_db)):
     key = command_signing.get_signing_key()
     mesh_url = f"wss://{request.url.hostname}:{st.meshcentral_port}" if st.meshcentral_enabled else None
     prov = meshcentral.agent_provisioning() if st.meshcentral_enabled else None
+    mesh_agent_url = "/agent/v1/mesh-agent" if st.meshcentral_enabled and meshcentral.configured_agent_download_url() else None
     return s.EnrollResponse(device_id=device.id, certificate_pem=issued.certificate_pem,
                             ca_certificate_pem=pki.get_ca().cert_pem,
                             heartbeat_interval_seconds=st.heartbeat_interval_seconds,
@@ -112,7 +113,25 @@ async def enroll(request: Request, db: Session = Depends(get_db)):
                             meshcentral_url=mesh_url,
                             mesh_id=prov["mesh_id"] if prov else None,
                             mesh_server_id=prov["mesh_server_id"] if prov else None,
-                            mesh_name=prov["mesh_name"] if prov else None)
+                            mesh_name=prov["mesh_name"] if prov else None,
+                            mesh_agent_url=mesh_agent_url)
+
+
+@router.get("/mesh-agent")
+async def mesh_agent_download(ctx: AgentContext = Depends(agent_auth)):
+    """Stream the MeshCentral configured agent binary (Windows x64, ~3.5 MB).
+
+    The configured binary has the server cert/ServerID/MeshID baked into its PE certificate table, so it connects
+    on first run without a sidecar .msh file. The agent calls this during mesh install instead of bundling the
+    generic meshagent.exe."""
+    from fastapi.responses import StreamingResponse
+    if not meshcentral.configured_agent_download_url():
+        raise HTTPException(503, "MeshCentral agent download not available (no device group)")
+    return StreamingResponse(
+        meshcentral.stream_configured_agent(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": "attachment; filename=meshagent.exe"},
+    )
 
 
 @router.post("/heartbeat", response_model=s.HeartbeatResponse)
