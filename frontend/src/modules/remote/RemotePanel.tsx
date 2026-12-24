@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ExternalLink, Headset, Lock, Monitor, Power, PowerOff, ShieldOff, Terminal, UserCheck, UserX } from 'lucide-react'
+import { Activity, Headset, Lock, Monitor, Power, PowerOff, ShieldOff, Terminal, UserCheck, UserX } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, Field, Input, Spinner } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { useAuth } from '@/hooks/useAuth'
@@ -10,15 +10,7 @@ import { formatDateTime, relativeTime } from '@/utils/format'
 import { SessionStatusBadge, TerminateButton } from './shared'
 import { ShellTerminal } from './ShellTerminal'
 import { ScreenViewer } from './ScreenViewer'
-
-const MESH_CENTRAL_URL = 'https://mesh.antiquariancage.duckdns.org/'
-
-function openMeshCentral(hostname: string) {
-  const url = new URL(MESH_CENTRAL_URL)
-  url.searchParams.set('viewmode', '11')
-  url.searchParams.set('gotodevicername', hostname)
-  window.open(url.toString(), '_blank', 'noopener,noreferrer')
-}
+import { MeshViewer } from './MeshViewer'
 
 const LABEL: Record<string, string> = {
   'device.inspect': 'Status inspection', 'device.lock': 'Remote lock', 'device.restart': 'Remote restart',
@@ -59,6 +51,7 @@ export function RemotePanel({ device }: { device: Device }) {
   const [shellElevated, setShellElevated] = useState(false)
   const [termSession, setTermSession] = useState<string | null>(null)
   const [screenSession, setScreenSession] = useState<string | null>(null)
+  const [meshViewerUrl, setMeshViewerUrl] = useState<string | null>(null)
   const [connectingDesktopId, setConnectingDesktopId] = useState<string | null>(null)
   const [desktopNotice, setDesktopNotice] = useState<string | null>(null)
   const [assistMinutes, setAssistMinutes] = useState(30)
@@ -89,9 +82,9 @@ export function RemotePanel({ device }: { device: Device }) {
     onSuccess: () => { refresh(); reset() },
   })
   const desktop = useMutation({
-    // Agent-driven desktop control works on Windows Home and across networks without native RDP.
-    mutationFn: async () => api.post<RemoteSession>(`/devices/${device.id}/screen`, { reason: 'Remote desktop connection', max_minutes: 30 }),
-    onSuccess: (session) => { refresh(); setConnectingDesktopId(session.id) },
+    mutationFn: async () => api.post<{ url: string; mode: string }>(`/meshcentral/connect`, { hostname: device.hostname, mode: 'desktop' }),
+    onSuccess: (data) => { setMeshViewerUrl(data.url) },
+    onError: () => { setDesktopNotice('Could not start MeshCentral remote desktop. Is MeshCentral running?') },
   })
 
   const latestInspect = actions.data?.find((a) => a.command === 'device.inspect' && a.status === 'succeeded')
@@ -155,8 +148,7 @@ export function RemotePanel({ device }: { device: Device }) {
               <Button size="sm" variant="outline" onClick={() => ask('device.shutdown', { message: 'Your IT administrator scheduled a shutdown. Save your work.' }, 'Power off the endpoint', 'Schedules a power-off with an on-screen warning. Unsaved work in open applications may be lost; the device goes offline.', true)}><PowerOff />Power off</Button>
               <Button size="sm" variant="outline" onClick={() => ask('device.logoff', {}, 'Log off the user', 'Ends the active interactive session, returning to the sign-in screen. Unsaved work in open applications may be lost.', true)}><UserX />Log off user</Button>
               <Button size="sm" onClick={() => { assist.reset(); setAssistOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Headset />Remote assistance</Button>
-              <Button size="sm" onClick={() => openMeshCentral(device.hostname)} title="Open this hostname in MeshCentral. Requires its MeshCentral agent and a MeshCentral sign-in."><ExternalLink />Connect</Button>
-              <Button size="sm" variant="outline" onClick={() => { setDesktopNotice(null); desktop.reset(); desktop.mutate() }} loading={desktop.isPending || !!connectingDesktopId} disabled={!!open || !device.online || !!connectingDesktopId} title={!device.online ? 'Endpoint offline' : 'Uses Cage remote screen; works on Windows Home and across networks'}><Monitor />{connectingDesktopId ? 'Connecting…' : 'Cage screen'}</Button>
+              <Button size="sm" variant="primary" onClick={() => { setDesktopNotice(null); desktop.reset(); desktop.mutate() }} loading={desktop.isPending} disabled={!device.online} title={!device.online ? 'Endpoint offline' : 'Remote desktop via MeshCentral'}><Monitor />Connect</Button>
               {canShell && <Button size="sm" variant="outline" onClick={() => { shell.reset(); setShellOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Terminal />Live-response shell</Button>}
               {canIsolate && (isolated
                 ? <Button size="sm" variant="primary" onClick={() => ask('device.release', {}, 'Release from isolation', 'Restores normal network access on the endpoint and removes the containment firewall rules.')}><ShieldOff />Release isolation</Button>
@@ -292,6 +284,7 @@ export function RemotePanel({ device }: { device: Device }) {
 
       {termSession && <ShellTerminal sessionId={termSession} hostname={device.hostname} onClose={() => setTermSession(null)} />}
       {screenSession && <ScreenViewer sessionId={screenSession} hostname={device.hostname} onClose={() => setScreenSession(null)} />}
+      {meshViewerUrl && <MeshViewer url={meshViewerUrl} hostname={device.hostname} onClose={() => setMeshViewerUrl(null)} />}
     </div>
   )
 }

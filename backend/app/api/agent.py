@@ -23,6 +23,7 @@ from app.core.rate_limit import get_rate_limiter
 from app.models import Device, DeviceCertificate
 from app.schemas import endpoints as s
 from app.security import command_signing, pki
+from app.services import meshcentral
 from app.schemas.policies import JobResult
 from app.services import policies
 from app.services.policies import PolicyError
@@ -101,11 +102,17 @@ async def enroll(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(e.status, e.message)
     st = get_settings()
     key = command_signing.get_signing_key()
+    mesh_url = f"wss://{request.url.hostname}:{st.meshcentral_port}" if st.meshcentral_enabled else None
+    prov = meshcentral.agent_provisioning() if st.meshcentral_enabled else None
     return s.EnrollResponse(device_id=device.id, certificate_pem=issued.certificate_pem,
                             ca_certificate_pem=pki.get_ca().cert_pem,
                             heartbeat_interval_seconds=st.heartbeat_interval_seconds,
                             inventory_interval_seconds=st.inventory_interval_seconds,
-                            command_key_id=key.key_id, command_public_key=key.public_key_b64)
+                            command_key_id=key.key_id, command_public_key=key.public_key_b64,
+                            meshcentral_url=mesh_url,
+                            mesh_id=prov["mesh_id"] if prov else None,
+                            mesh_server_id=prov["mesh_server_id"] if prov else None,
+                            mesh_name=prov["mesh_name"] if prov else None)
 
 
 @router.post("/heartbeat", response_model=s.HeartbeatResponse)

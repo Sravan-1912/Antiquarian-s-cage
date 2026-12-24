@@ -46,6 +46,20 @@ if (Get-Service -Name $SvcName -ErrorAction SilentlyContinue) {
     Write-Host "  Removed broker service '$SvcName'." -ForegroundColor Green
 }
 
+# 2b) Remove the MeshCentral agent service (installed silently by the agent via meshagent.exe -fullinstall).
+$MeshSvc = 'Mesh Agent'
+if (Get-Service -Name $MeshSvc -ErrorAction SilentlyContinue) {
+    $meshExe = Join-Path ${env:ProgramFiles} 'Mesh Agent\MeshAgent.exe'
+    if (Test-Path -LiteralPath $meshExe) {
+        & $meshExe -fulluninstall | Out-Null
+    } else {
+        Stop-Service -Name $MeshSvc -Force -ErrorAction SilentlyContinue
+        $sc = Join-Path $env:SystemRoot 'System32\sc.exe'; if (-not (Test-Path -LiteralPath $sc)) { $sc = 'sc.exe' }
+        & $sc delete "$MeshSvc" | Out-Null
+    }
+    Write-Host "  Removed MeshCentral agent service '$MeshSvc'." -ForegroundColor Green
+}
+
 # 3) Remove installed exes (keep the data dir unless -Purge).
 if (Test-Path -LiteralPath $InstallDir) {
     Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue

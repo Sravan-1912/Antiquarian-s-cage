@@ -255,10 +255,39 @@ async def _screen_bridge(ws, stop) -> None:
     inj_q: _queue.Queue = _queue.Queue(maxsize=512)
 
     def _inject_loop() -> None:
+        diag = 0  # TEMP: log the first few injections in detail so we can see WHY input doesn't land
         while True:
             ev = inj_q.get()
             if ev is None:  # sentinel pushed on teardown
                 return
+            if _IS_WIN and diag < 15 and ev.get("t") == "m":
+                diag += 1
+                try:
+                    import ctypes
+                    u, kern = ctypes.windll.user32, ctypes.windll.kernel32
+
+                    class _PT(ctypes.Structure):
+                        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+                    def _desk_name() -> str:
+                        h = u.GetThreadDesktop(kern.GetCurrentThreadId())
+                        buf = ctypes.create_unicode_buffer(128)
+                        need = ctypes.c_uint(0)
+                        u.GetUserObjectInformationW(ctypes.c_void_p(h), 2, buf, 128, ctypes.byref(need))  # UOI_NAME=2
+                        return buf.value
+
+                    before = _PT()
+                    u.GetCursorPos(ctypes.byref(before))
+                    inj.handle(ev)  # binds the input desktop, then SetCursorPos/SendInput
+                    after = _PT()
+                    u.GetCursorPos(ctypes.byref(after))
+                    log.info("INJDIAG desk=%s cursor=(%d,%d)->(%d,%d) ev=%s cap=%dx%d@%d,%d",
+                             _desk_name(), before.x, before.y, after.x, after.y,
+                             {k: ev.get(k) for k in ("x", "y", "e", "b")},
+                             cap.screen_w, cap.screen_h, cap.origin_x, cap.origin_y)
+                except Exception as exc:  # noqa: BLE001
+                    log.info("INJDIAG error: %r", exc)
+                continue
             inj.handle(ev)  # handle() rebinds the input desktop first (Windows) before SendInput/SetCursorPos
 
     inj_thread = threading.Thread(target=_inject_loop, name="screen-inject", daemon=True)
@@ -456,8 +485,16 @@ def _bind_input_desktop() -> None:
         GENERIC_ALL = 0x10000000
         hdesk = u.OpenInputDesktop(0, False, GENERIC_ALL)
         if not hdesk:
+            if getattr(_desktop_tls, "diag", 0) < 10:  # TEMP diagnostic
+                _desktop_tls.diag = getattr(_desktop_tls, "diag", 0) + 1
+                log.info("INJDIAG bind: OpenInputDesktop FAILED (err=%d)", ctypes.windll.kernel32.GetLastError())
             return
-        if u.SetThreadDesktop(hdesk):
+        bound = bool(u.SetThreadDesktop(hdesk))
+        if getattr(_desktop_tls, "diag", 0) < 10:  # TEMP diagnostic
+            _desktop_tls.diag = getattr(_desktop_tls, "diag", 0) + 1
+            log.info("INJDIAG bind: OpenInputDesktop=ok SetThreadDesktop=%s (err=%d) thread=%s",
+                     bound, 0 if bound else ctypes.windll.kernel32.GetLastError(), threading.current_thread().name)
+        if bound:
             prev = getattr(_desktop_tls, "hdesk", None)
             if prev and prev != hdesk:
                 u.CloseDesktop(prev)  # the previous desktop is detached now; close it to avoid a per-switch handle leak

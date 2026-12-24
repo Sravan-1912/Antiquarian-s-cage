@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import agent, agent_package, auth, billing, devices, employees, groups, identity, oidc, operations, organizations, phone, remote, scripts, secops, security_mgmt, users
+from app.api import agent, agent_package, auth, billing, devices, employees, groups, identity, meshcentral as meshcentral_api, oidc, operations, organizations, phone, remote, scripts, secops, security_mgmt, users
 from app.core.config import get_settings
 from app.core.database import session_factory
 from app.core.logging import configure_logging
@@ -37,6 +37,9 @@ async def lifespan(_: FastAPI):
     from app.services import browser_rdp
     if get_settings().environment != "test":
         browser_rdp.start()
+    if get_settings().meshcentral_enabled and get_settings().environment != "test":
+        from app.services import meshcentral
+        meshcentral.start()
     if get_settings().scheduler_enabled and get_settings().environment != "test":
         from app.workers.tasks import Scheduler
         scheduler = Scheduler()
@@ -45,6 +48,9 @@ async def lifespan(_: FastAPI):
     yield
     if scheduler:
         scheduler.shutdown()
+    if get_settings().meshcentral_enabled and get_settings().environment != "test":
+        from app.services import meshcentral
+        meshcentral.stop()
     if get_settings().environment != "test":
         browser_rdp.stop()
 
@@ -91,6 +97,7 @@ def create_app() -> FastAPI:
     api.include_router(identity.router)
     api.include_router(oidc.router)
     api.include_router(phone.router)
+    api.include_router(meshcentral_api.router)
     api.include_router(billing.router)
 
     @api.get("/health", tags=["health"])

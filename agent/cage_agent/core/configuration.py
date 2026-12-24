@@ -46,6 +46,7 @@ class AgentConfig:
     inventory_interval_seconds: int = 3600
     key_scope: str = "machine"  # machine | user (see security/secure_storage.py)
     allow_insecure_localhost: bool = False
+    allow_insecure: bool = False
     ca_bundle: str | None = None  # TLS trust anchor for the server (None = Windows/OS trust store via certifi)
     extra: dict = field(default_factory=dict)
 
@@ -53,10 +54,12 @@ class AgentConfig:
         u = urlparse(self.server_url)
         if u.scheme == "https":
             return
+        if u.scheme == "http" and self.allow_insecure:
+            return
         if u.scheme == "http" and self.allow_insecure_localhost and u.hostname in LOCAL_HOSTS:
             return
         raise ConfigError("Server URL must use https:// (plain http is only permitted for localhost development "
-                          "with --allow-insecure-localhost)")
+                          "with --allow-insecure-localhost, or any host with --allow-insecure)")
 
 
 class AgentPaths:

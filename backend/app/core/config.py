@@ -104,6 +104,14 @@ class Settings(BaseSettings):
     audit_anchor_interval_minutes: int = 60
     scheduler_interval_seconds: int = 60
 
+    # MeshCentral subprocess — headless remote-connect engine (desktop, terminal, file transfer).
+    meshcentral_enabled: bool = True
+    meshcentral_port: int = 4443
+    meshcentral_data_dir: str = "var/meshcentral-data"
+    meshcentral_bin: str | None = None  # auto-detect when None
+    meshcentral_admin_user: str = "cageadmin"
+    meshcentral_admin_pass: str = ""  # set via MESHCENTRAL_ADMIN_PASS env var
+
     @field_validator("data_encryption_key", "audit_hmac_key")
     @classmethod
     def _valid_key(cls, v: str) -> str:

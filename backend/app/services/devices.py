@@ -17,7 +17,7 @@ from app.models import (
 from app.schemas.endpoints import EnrollRequest, HeartbeatRequest, InventoryRequest
 from app.security import pki
 from app.security.tokens import hash_token
-from app.services import audit, notifications
+from app.services import audit, meshcentral, notifications
 from app.services.audit import Actor
 
 
@@ -200,7 +200,14 @@ def record_heartbeat(db: Session, device: Device, cert: DeviceCertificate, req: 
         "server_time": now,
         "jobs_pending": bool(db.scalar(select(func.count()).select_from(CommandJob).where(
             CommandJob.device_id == device.id, CommandJob.status.in_(("queued", "revoked"))))),
+        "meshcentral_port": s.meshcentral_port if s.meshcentral_enabled else None,
     }
+    if s.meshcentral_enabled:
+        prov = meshcentral.agent_provisioning()
+        if prov:
+            response["mesh_id"] = prov["mesh_id"]
+            response["mesh_server_id"] = prov["mesh_server_id"]
+            response["mesh_name"] = prov["mesh_name"]
     db.commit()
     return response
 

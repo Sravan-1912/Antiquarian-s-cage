@@ -39,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--ca-bundle", help="PEM file to trust for the server's TLS certificate")
     e.add_argument("--allow-insecure-localhost", action="store_true",
                    help="Development only: permit http:// to localhost")
+    e.add_argument("--allow-insecure", action="store_true",
+                   help="Development only: permit http:// to any host (LAN testing)")
     e.add_argument("--service-account", help="Principal granted access to the key file (e.g. 'NT SERVICE\\CageAgent')")
     r = sub.add_parser("run")
     r.add_argument("--unlock-relay", choices=["on", "off", "dev"], default="on",
@@ -56,7 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "enroll":
             cfg = agent.enroll(paths, args.server, args.token, key_scope=args.key_scope,
-                               allow_insecure_localhost=args.allow_insecure_localhost, ca_bundle=args.ca_bundle,
+                               allow_insecure_localhost=args.allow_insecure_localhost,
+                               allow_insecure=args.allow_insecure, ca_bundle=args.ca_bundle,
                                service_principal=args.service_account)
             print(f"Enrolled. Device ID: {cfg.device_id}")
             return 0

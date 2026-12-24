@@ -47,6 +47,11 @@ class EnrollResponse(BaseModel):
     inventory_interval_seconds: int
     command_key_id: str
     command_public_key: str  # Ed25519, base64 — the agent pins this to verify signed commands
+    meshcentral_url: str | None = None
+    # MeshCentral agent provisioning — lets the endpoint build a valid meshagent.msh and install silently.
+    mesh_id: str | None = None
+    mesh_server_id: str | None = None
+    mesh_name: str | None = None
 
 
 class AgentPackageInfo(BaseModel):
@@ -82,6 +87,10 @@ class HeartbeatResponse(BaseModel):
     certificate_renewal_due: bool
     server_time: datetime
     jobs_pending: bool = False
+    meshcentral_port: int | None = None
+    mesh_id: str | None = None
+    mesh_server_id: str | None = None
+    mesh_name: str | None = None
 
 
 class CPUInfo(_Strict):

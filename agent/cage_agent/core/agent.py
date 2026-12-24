@@ -34,12 +34,12 @@ def setup_logging(paths: AgentPaths, verbose: bool = False) -> None:
 
 
 def enroll(paths: AgentPaths, server_url: str, token: str, *, key_scope: str, allow_insecure_localhost: bool,
-           ca_bundle: str | None, service_principal: str | None = None) -> AgentConfig:
+           allow_insecure: bool = False, ca_bundle: str | None, service_principal: str | None = None) -> AgentConfig:
     paths.ensure()
     if paths.config.exists():
         raise configuration.ConfigError("Agent is already enrolled; unenrol (delete the data directory) first")
     cfg = AgentConfig(server_url=server_url, key_scope=key_scope, allow_insecure_localhost=allow_insecure_localhost,
-                      ca_bundle=ca_bundle, extra={"agent_version": __version__})
+                      allow_insecure=allow_insecure, ca_bundle=ca_bundle, extra={"agent_version": __version__})
     cfg.validate()
     key = identity.generate_key()
     hostname = socket.gethostname()[:63]
@@ -57,6 +57,11 @@ def enroll(paths: AgentPaths, server_url: str, token: str, *, key_scope: str, al
     cfg.device_id = resp["device_id"]
     cfg.extra["command_key_id"] = resp.get("command_key_id")
     cfg.extra["command_public_key"] = resp.get("command_public_key")
+    if resp.get("meshcentral_url"):
+        cfg.extra["meshcentral_url"] = resp["meshcentral_url"]
+    for k in ("mesh_id", "mesh_server_id", "mesh_name"):
+        if resp.get(k):
+            cfg.extra[k] = resp[k]
     cfg.heartbeat_interval_seconds = int(resp["heartbeat_interval_seconds"])
     cfg.inventory_interval_seconds = int(resp["inventory_interval_seconds"])
     configuration.save(paths, cfg)
@@ -127,6 +132,21 @@ class Agent:
         self.server_status = resp.get("status", "unknown")
         self.cfg.heartbeat_interval_seconds = max(5, int(resp.get("heartbeat_interval_seconds", 60)))
         self.cfg.inventory_interval_seconds = max(300, int(resp.get("inventory_interval_seconds", 3600)))
+        mesh_changed = False
+        mesh_port = resp.get("meshcentral_port")
+        if mesh_port and not self.cfg.extra.get("meshcentral_url"):
+            from urllib.parse import urlparse
+            host = urlparse(self.cfg.server_url).hostname or "localhost"
+            self.cfg.extra["meshcentral_url"] = f"wss://{host}:{mesh_port}"
+            mesh_changed = True
+            log.info("meshcentral_url set from heartbeat: %s", self.cfg.extra["meshcentral_url"])
+        for k in ("mesh_id", "mesh_server_id", "mesh_name"):
+            v = resp.get(k)
+            if v and self.cfg.extra.get(k) != v:
+                self.cfg.extra[k] = v
+                mesh_changed = True
+        if mesh_changed:
+            configuration.save(self.paths, self.cfg)
         if resp.get("certificate_renewal_due"):
             self.renew_certificate()
         return resp
@@ -200,15 +220,24 @@ class Agent:
         self.key = new_key
         log.info("device certificate renewed (valid until %s)", resp["not_after"])
 
+    def _mesh_prov(self) -> dict:
+        return {k: self.cfg.extra.get(k) for k in ("mesh_id", "mesh_server_id", "mesh_name")}
+
     def run(self) -> int:
         log.info("agent %s started for device %s → %s", __version__, self.cfg.device_id, self.cfg.server_url)
         failures = 0
         relay = None
+        mesh_agent = None
         if self.unlock_relay_mode != "off" and sys.platform == "win32":
             from cage_agent.unlock import UnlockHandler, UnlockRelay
             relay = UnlockRelay(UnlockHandler(lambda path, body: self.client._send(path, body, self.key)),
                                 dev_allow_current_user=self.unlock_relay_mode == "dev")
             relay.start()
+        mesh_server_url = self.cfg.extra.get("meshcentral_url")
+        if mesh_server_url:
+            from cage_agent.remote.meshcentral import MeshAgentManager
+            mesh_agent = MeshAgentManager(self.paths.root, mesh_server_url, self._mesh_prov())
+            mesh_agent.ensure()
         try:
             while not self.stop.is_set():
                 hb: dict = {}
@@ -216,6 +245,13 @@ class Agent:
                 try:
                     hb = self.heartbeat_once()
                     failures = 0
+                    if mesh_agent is None and self.cfg.extra.get("meshcentral_url"):
+                        from cage_agent.remote.meshcentral import MeshAgentManager
+                        mesh_agent = MeshAgentManager(self.paths.root, self.cfg.extra["meshcentral_url"], self._mesh_prov())
+                        mesh_agent.ensure()
+                    elif mesh_agent is not None:
+                        mesh_agent.update_provisioning(self._mesh_prov())
+                        mesh_agent.ensure()
                     if hb.get("jobs_pending") and self.server_status == "active":
                         did_jobs = self.jobs_once()
                     if self.server_status == "active":
@@ -249,6 +285,8 @@ class Agent:
                     wait = self.cfg.heartbeat_interval_seconds
                 self.stop.wait(wait)
         finally:
+            if mesh_agent is not None:
+                mesh_agent.stop()
             if relay is not None:
                 relay.close()
             if self.executor.assist is not None:
