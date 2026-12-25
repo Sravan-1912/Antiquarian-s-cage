@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Antiquarian's Cage endpoint agent — macOS LaunchDaemon (runs at boot, as root, before any user logs in).
+     Installed to /Library/LaunchDaemons/com.antiquarianscage.agent.plist. The device private key is stored
+     0600 under /Library/Application Support/AntiquariansCage and wrapped with the Mac's hardware UUID. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.antiquarianscage.agent</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/cage-agent/cage-agent</string>
+        <string>run</string>
+        <string>--data-dir</string>
+        <string>/Library/Application Support/AntiquariansCage</string>
+    </array>
+
+    <!-- Start at load/boot and keep it running. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <!-- Don't hammer launchd if the agent exits immediately (e.g. transient config error). -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
+    <key>StandardOutPath</key>
+    <string>/Library/Application Support/AntiquariansCage/logs/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Library/Application Support/AntiquariansCage/logs/launchd.err.log</string>
+</dict>
+</plist>

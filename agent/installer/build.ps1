@@ -12,6 +12,9 @@ function Invoke-Build([string[]]$PyArgs) {
 
 New-Item -ItemType Directory -Force build | Out-Null
 Remove-Item build\pyinstaller.log -ErrorAction SilentlyContinue
+
+# The MeshCentral configured agent is downloaded at runtime from the backend — no bundled binary needed.
+
 Invoke-Build @('--noconfirm', '--clean', '--onefile', '--name', 'cage-agent', '--paths', '.', 'cage_agent\__main__.py')
 Invoke-Build @('--noconfirm', '--clean', '--onefile', '--name', 'cage-agent-service', '--paths', '.',
                '--hidden-import', 'win32timezone', 'installer\service.py')

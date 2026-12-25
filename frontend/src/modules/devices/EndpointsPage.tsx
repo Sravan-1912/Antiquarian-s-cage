@@ -1,16 +1,100 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Download, KeyRound, Laptop, Plus } from 'lucide-react'
+import { Check, Copy, Download, KeyRound, Laptop, Link2, Mail, MessageCircle, Plus, Send, Share2 } from 'lucide-react'
 import {
   Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, PageHeader, Pagination, Select, Spinner, Table, Td, Th,
 } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { useAuth } from '@/hooks/useAuth'
 import { api, describeError, download, qs } from '@/services/api'
-import type { Device, Employee, EnrollmentToken, Page } from '@/types/api'
+import type { AgentPackageInfo, AgentPackageLink, Device, Employee, EnrollmentToken, Page } from '@/types/api'
 import { formatDateTime, relativeTime } from '@/utils/format'
 import { ConnectivityBadge, DeviceStatusBadge } from './shared'
+
+function formatBytes(n?: number | null) {
+  if (!n) return ''
+  const mb = n / (1024 * 1024)
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(n / 1024)} KB`
+}
+
+/** Download/share the latest prebuilt endpoint agent package. Shows share buttons (WhatsApp/Telegram/email/copy, plus
+ *  the OS file share where supported). Shares a short-lived download LINK — those apps can't carry a 58 MB file. */
+function AgentFilesSection({ command }: { command: string }) {
+  const info = useQuery({ queryKey: ['agent-package'], queryFn: () => api.get<AgentPackageInfo>('/agent-package') })
+  const [link, setLink] = useState<AgentPackageLink | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  async function ensureLink(): Promise<AgentPackageLink> {
+    if (link && new Date(link.expires_at).getTime() > Date.now() + 60_000) return link
+    const fresh = await api.post<AgentPackageLink>('/agent-package/link')
+    setLink(fresh)
+    return fresh
+  }
+
+  function message(url: string, version: string) {
+    return [
+      `Antiquarian's Cage — endpoint agent v${version}`,
+      '',
+      `1. Download & unzip: ${url}`,
+      '2. Open an elevated PowerShell in the unzipped folder',
+      command ? `3. Run: ${command}` : '3. Run install.ps1, then enrol with the token from your admin',
+    ].join('\n')
+  }
+
+  async function run(kind: string, fn: (l: AgentPackageLink) => void | Promise<void>) {
+    setErr(null); setBusy(kind)
+    try { await fn(await ensureLink()) }
+    catch (e) { if ((e as Error)?.name !== 'AbortError') setErr(describeError(e)) }
+    finally { setBusy(null) }
+  }
+
+  const openExternal = (u: string) => { window.open(u, '_blank', 'noopener') }
+  const canFileShare = typeof navigator !== 'undefined' && !!navigator.share && !!navigator.canShare
+
+  if (info.isLoading) return <div className="pt-1"><Spinner /></div>
+  if (!info.data?.available) {
+    return (
+      <div className="rounded-md border border-ink-700 bg-ink-900 p-3 text-xs text-silver-500">
+        No agent package is available on the server yet. Drop a <code className="font-mono text-silver-300">cage-agent-endpoint-*.zip</code> into the server's agent-dist folder to offer it here.
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border border-ink-700 bg-ink-900 p-3">
+      <div className="flex items-center justify-between">
+        <div className="text-sm text-silver-200">Endpoint agent <span className="font-mono text-silver-400">v{info.data.version}</span></div>
+        <span className="text-xs text-silver-500">{formatBytes(info.data.size_bytes)} · .zip</span>
+      </div>
+      {err && <Alert>{err}</Alert>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" loading={busy === 'download'}
+          onClick={() => run('download', (l) => { const a = document.createElement('a'); a.href = l.download_url; a.download = l.filename; a.click() })}><Download />Download zip</Button>
+        <Button size="sm" variant="outline" loading={busy === 'wa'}
+          onClick={() => run('wa', (l) => openExternal(`https://wa.me/?text=${encodeURIComponent(message(l.download_url, l.version))}`))}><MessageCircle />WhatsApp</Button>
+        <Button size="sm" variant="outline" loading={busy === 'tg'}
+          onClick={() => run('tg', (l) => openExternal(`https://t.me/share/url?url=${encodeURIComponent(l.download_url)}&text=${encodeURIComponent(message(l.download_url, l.version))}`))}><Send />Telegram</Button>
+        <Button size="sm" variant="outline" loading={busy === 'mail'}
+          onClick={() => run('mail', (l) => openExternal(`mailto:?subject=${encodeURIComponent(`Antiquarian's Cage endpoint agent v${l.version}`)}&body=${encodeURIComponent(message(l.download_url, l.version))}`))}><Mail />Email</Button>
+        <Button size="sm" variant="outline" loading={busy === 'copy'}
+          onClick={() => run('copy', async (l) => { await navigator.clipboard.writeText(message(l.download_url, l.version)); setCopied(true); setTimeout(() => setCopied(false), 1500) })}>{copied ? <Check /> : <Link2 />}{copied ? 'Copied' : 'Copy link'}</Button>
+        {canFileShare && (
+          <Button size="sm" variant="outline" loading={busy === 'native'}
+            onClick={() => run('native', async (l) => {
+              const res = await fetch(l.download_url)
+              const file = new File([await res.blob()], l.filename, { type: 'application/zip' })
+              if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: `Endpoint agent v${l.version}`, text: message(l.download_url, l.version) })
+              else await navigator.share({ title: `Endpoint agent v${l.version}`, text: message(l.download_url, l.version), url: l.download_url })
+            })}><Share2 />Share file…</Button>
+        )}
+      </div>
+      <p className="text-xs text-silver-500">Shared links let the recipient download the agent{link ? ` until ${formatDateTime(link.expires_at)}` : ' for a limited time'}. They still need an enrollment token to join this fleet.</p>
+    </div>
+  )
+}
 
 function EnrollDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient()
@@ -20,7 +104,7 @@ function EnrollDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
   const [copied, setCopied] = useState(false)
   const employees = useQuery({ queryKey: ['employees', 'active-all'], queryFn: () => api.get<Page<Employee>>('/employees?status=active&page_size=100'), enabled: open })
   const create = useMutation({
-    mutationFn: () => api.post<EnrollmentToken>('/enrollment-tokens', { label, employee_id: employeeId || null, expires_in_minutes: minutes }),
+    mutationFn: () => api.post<EnrollmentToken>('/enrollment-tokens', { label, employee_id: employeeId || null, expires_in_minutes: minutes === 0 ? null : minutes }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['enrollment-tokens'] }),
   })
   const server = window.location.origin.replace(':5173', ':8000')
@@ -45,7 +129,7 @@ function EnrollDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
             <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-ink-950 p-2 font-mono text-xs text-silver-200">{command}</pre>
           </div>
           <div className="flex justify-between">
-            <span className="text-xs text-silver-500">Expires {formatDateTime(create.data!.expires_at)}</span>
+            <span className="text-xs text-silver-500">{create.data!.expires_at ? `Expires ${formatDateTime(create.data!.expires_at)}` : 'Never expires'}</span>
             <Button size="sm" variant="secondary" onClick={() => { void navigator.clipboard.writeText(command); setCopied(true) }}>{copied ? <Check /> : <Copy />}{copied ? 'Copied' : 'Copy command'}</Button>
           </div>
         </div>
@@ -61,12 +145,16 @@ function EnrollDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
           </Field>
           <Field label="Valid for" htmlFor="tm">
             <Select id="tm" className="w-full" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-              <option value={15}>15 minutes</option><option value={60}>1 hour</option><option value={240}>4 hours</option><option value={1440}>24 hours</option>
+              <option value={15}>15 minutes</option><option value={60}>1 hour</option><option value={240}>4 hours</option><option value={1440}>24 hours</option><option value={0}>Never (indefinite)</option>
             </Select>
           </Field>
           <div className="flex justify-end"><Button type="submit" loading={create.isPending}><KeyRound />Generate token</Button></div>
         </form>
       )}
+      <div className="mt-4 border-t border-ink-700 pt-3">
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-silver-500">Get agent files</div>
+        <AgentFilesSection command={command} />
+      </div>
     </Dialog>
   )
 }
@@ -87,7 +175,7 @@ function TokensCard() {
             <Td>{t.label}</Td>
             <Td><Badge tone={tone[t.state]}>{t.state}</Badge></Td>
             <Td className="text-silver-400">{relativeTime(t.created_at)}</Td>
-            <Td className="text-silver-400">{formatDateTime(t.expires_at)}</Td>
+            <Td className="text-silver-400">{t.expires_at ? formatDateTime(t.expires_at) : 'Never'}</Td>
             <Td>{t.used_by_device_id ? <Link className="text-emerald-400 hover:text-emerald-300" to={`/endpoints/${t.used_by_device_id}`}>View endpoint</Link> : '—'}</Td>
             <Td>{t.state === 'active' && <Button size="sm" variant="ghost" onClick={() => revoke.mutate(t.id)} loading={revoke.isPending && revoke.variables === t.id}>Revoke</Button>}</Td>
           </tr>

@@ -1,16 +1,18 @@
 import { Fragment, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Ban, KeyRound, Pencil, RotateCcw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Ban, KeyRound, Pencil, RotateCcw, Trash2, X } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, Select, Spinner, Table, Td, Th } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { useAuth } from '@/hooks/useAuth'
 import { api, describeError } from '@/services/api'
-import type { AdminUser, Device, DeviceCertificate, DeviceEvent, Employee, Heartbeat, Inventory, Page } from '@/types/api'
+import type { AdminUser, Device, DeviceCertificate, Employee, Heartbeat, Inventory, NetworkUsage, Page, RiskScore } from '@/types/api'
 import { formatDateTime, relativeTime } from '@/utils/format'
 import { ConnectivityBadge, DeviceStatusBadge, SECURITY_LABELS, SecurityStateBadge, formatBytes } from './shared'
 import { DeviceComplianceCard, DevicePoliciesCard } from '@/modules/compliance/DeviceComplianceCard'
 import { RemotePanel } from '@/modules/remote/RemotePanel'
+import { EndpointLocationCard, EndpointPatchCard, EndpointTopSitesCard } from './EndpointGeoCards'
+import { EndpointTimelineCard } from './EndpointTimeline'
 
 type Op = 'suspend' | 'reactivate' | 'revoke' | 'unenroll'
 const OPS: Record<Op, { title: string; description: string; button: string; danger: boolean }> = {
@@ -30,18 +32,21 @@ function Dl({ rows }: { rows: [string, React.ReactNode][] }) {
 
 export function EndpointDetailPage() {
   const { id = '' } = useParams()
+  const navigate = useNavigate()
   const { can } = useAuth()
   const qc = useQueryClient()
   const [op, setOp] = useState<Op | null>(null)
   const [reason, setReason] = useState('')
   const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [form, setForm] = useState({ display_name: '', employee_id: '', support_owner_id: '' })
 
   const device = useQuery({ queryKey: ['device', id], queryFn: () => api.get<Device>(`/devices/${id}`), refetchInterval: 30_000 })
   const inv = useQuery({ queryKey: ['device', id, 'inventory'], queryFn: () => api.get<Inventory | null>(`/devices/${id}/inventory`) })
-  const events = useQuery({ queryKey: ['device', id, 'events'], queryFn: () => api.get<DeviceEvent[]>(`/devices/${id}/events`) })
   const certs = useQuery({ queryKey: ['device', id, 'certs'], queryFn: () => api.get<DeviceCertificate[]>(`/devices/${id}/certificates`) })
+  const net = useQuery({ queryKey: ['device', id, 'network'], queryFn: () => api.get<NetworkUsage>(`/devices/${id}/network`), refetchInterval: 60_000 })
   const beats = useQuery({ queryKey: ['device', id, 'heartbeats'], queryFn: () => api.get<Heartbeat[]>(`/devices/${id}/heartbeats`), refetchInterval: 30_000 })
+  const risk = useQuery({ queryKey: ['device', id, 'risk'], queryFn: () => api.get<RiskScore>(`/devices/${id}/risk`), refetchInterval: 30_000 })
   const employees = useQuery({ queryKey: ['employees', 'active-all'], queryFn: () => api.get<Page<Employee>>('/employees?status=active&page_size=100'), enabled: editing })
   const admins = useQuery({ queryKey: ['admins'], queryFn: () => api.get<AdminUser[]>('/users'), enabled: editing && can('users:read') })
   const refresh = () => { qc.invalidateQueries({ queryKey: ['device', id] }); qc.invalidateQueries({ queryKey: ['devices'] }) }
@@ -52,6 +57,10 @@ export function EndpointDetailPage() {
       display_name: form.display_name, employee_id: form.employee_id || null, ...(can('users:read') ? { support_owner_id: form.support_owner_id || null } : {}),
     }),
     onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ['employees'] }); setEditing(false) },
+  })
+  const remove = useMutation({
+    mutationFn: () => api.del(`/devices/${id}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['devices'] }); navigate('/endpoints') },
   })
 
   if (device.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>
@@ -70,6 +79,12 @@ export function EndpointDetailPage() {
             <h1 className="text-lg font-semibold text-silver-50">{d.display_name}</h1>
             <DeviceStatusBadge status={d.status} />
             <ConnectivityBadge c={d.connectivity} last={d.last_heartbeat_at} />
+            {risk.data && (
+              <Badge tone={risk.data.level === 'low' ? 'success' : risk.data.level === 'medium' ? 'warning' : 'danger'}
+                title={risk.data.factors.map((f) => `${f.factor}: ${f.detail} (+${f.points})`).join('\n') || 'No risk factors'}>
+                Risk {risk.data.score} · {risk.data.level}
+              </Badge>
+            )}
           </div>
           <p className="mt-0.5 text-sm text-silver-500">{[d.manufacturer, d.model].filter(Boolean).join(' ') || 'Hardware not yet reported'} · <span className="font-mono text-xs">{d.id}</span></p>
         </div>
@@ -80,6 +95,7 @@ export function EndpointDetailPage() {
             {d.status === 'suspended' && <Button size="sm" variant="outline" onClick={() => setOp('reactivate')}><RotateCcw />Reactivate</Button>}
             {managed && <Button size="sm" variant="outline" onClick={() => setOp('revoke')}><KeyRound />Revoke credentials</Button>}
             {d.status !== 'unenrolled' && <Button size="sm" variant="danger" onClick={() => setOp('unenroll')}><Trash2 />Unenrol</Button>}
+            {d.status === 'unenrolled' && <Button size="sm" variant="danger" onClick={() => setDeleting(true)}><X />Delete</Button>}
           </div>
         )}
       </div>
@@ -156,8 +172,17 @@ export function EndpointDetailPage() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2 [&>*]:min-w-0">
+        <EndpointLocationCard deviceId={d.id} />
+        <EndpointTopSitesCard deviceId={d.id} />
+        <EndpointPatchCard deviceId={d.id} />
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2 [&>*]:min-w-0">
         <Card>
-          <CardHeader title="Network interfaces" />
+          <CardHeader title="Network interfaces"
+            description={net.data && net.data.devices_reporting > 0
+              ? `Last 24 h: ${formatBytes(net.data.bytes_received)} received · ${formatBytes(net.data.bytes_sent)} sent`
+              : 'Traffic totals appear after two heartbeats from agent 0.5.0+'} />
           {!i?.network_interfaces.items.length ? <p className="px-4 py-3 text-sm text-silver-500">None reported.</p> : (
             <Table>
               <thead><tr><Th>Interface</Th><Th>MAC</Th><Th>IPv4</Th><Th>State</Th></tr></thead>
@@ -168,17 +193,7 @@ export function EndpointDetailPage() {
             </Table>
           )}
         </Card>
-        <Card>
-          <CardHeader title="Device history" />
-          <ol className="max-h-72 overflow-y-auto px-4 py-2">{events.data?.map((e) => (
-            <li key={e.id} className="relative border-l border-ink-700 py-2 pl-4">
-              <span className="absolute -left-[3.5px] top-3.5 size-1.5 rounded-full bg-emerald-500/70" />
-              <div className="text-[13px] text-silver-100">{e.kind.replace(/_/g, ' ')}</div>
-              <div className="text-[11px] text-silver-500">{formatDateTime(e.created_at)}</div>
-              {'reason' in e.details && <div className="text-xs text-silver-400">Reason: {String(e.details.reason)}</div>}
-            </li>
-          ))}</ol>
-        </Card>
+        <EndpointTimelineCard deviceId={d.id} />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2 [&>*]:min-w-0">
@@ -238,6 +253,17 @@ export function EndpointDetailPage() {
           )}
           <div className="flex justify-end"><Button type="submit" loading={update.isPending}>Save</Button></div>
         </form>
+      </Dialog>
+
+      <Dialog open={deleting} onOpenChange={(o) => { if (!o) { setDeleting(false); remove.reset() } }} title="Delete endpoint" description="Permanently delete this endpoint and all its history (heartbeats, inventory, certificates, events). This cannot be undone.">
+        <div className="space-y-3">
+          {remove.error && <Alert>{describeError(remove.error)}</Alert>}
+          <p className="text-sm text-silver-400">You are about to delete <strong className="text-silver-100">{d.display_name}</strong> ({d.hostname}).</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>Delete permanently</Button>
+          </div>
+        </div>
       </Dialog>
     </div>
   )

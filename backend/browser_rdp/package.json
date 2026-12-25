@@ -1,0 +1,7 @@
+{
+  "name": "cage-browser-rdp-gateway",
+  "private": true,
+  "version": "1.0.0",
+  "license": "GPL-3.0-or-later",
+  "description": "MeshCentral node-rdpjs browser gateway; ws is bundled under its MIT license."
+}
