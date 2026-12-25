@@ -8,9 +8,11 @@ the numbered documents referenced throughout; this guide ties them together and 
 
 > **Sign-in is now password-based** (PBKDF2-HMAC-SHA256). A **Super Admin** creates organizations and admins, handing
 > each new admin a **one-time temporary password** they must reset on first login. WebAuthn passkeys remain available for
-> step-up/SSO. (The earlier passkey-only sign-in was replaced.) Recent additions: **cross-network Remote Desktop +
-> Remote Assistance** over a relay, a **cross-platform (Windows + Linux) agent**, **indefinite enrollment tokens**,
-> **Windows/Linux auto-start installers**, and **single-service cloud deployment**.
+> step-up/SSO. Recent additions: **E2E encrypted relay**, **live-response shell**, **EDR + Sigma detection**,
+> **SIEM/webhook egress**, **SOAR playbooks**, **continuous risk scoring**, **geolocation** (geo-fencing, impossible
+> travel), **15 console themes**, **MeshCentral KVM**, **remote screen control**, **scripts library**, **dynamic
+> endpoint groups**, **device sleep/wake-on-LAN**, **endpoint deletion**, **cross-platform agents** (Windows/Linux/macOS),
+> and **cloud deployment** (Docker + Caddy on VPS).
 
 ---
 
@@ -20,12 +22,12 @@ Antiquarian's Cage is an enterprise **endpoint-management and workforce-security
 
 - **Identity & access** — administrators and employees, RBAC with admin isolation, WebAuthn passkeys, an OIDC provider
   for single sign-on into other apps.
-- **Endpoint management** — a Windows agent enrolls with a device certificate, reports inventory and heartbeats, and
-  runs **signed, allowlisted** jobs through an elevated broker.
+- **Endpoint management** — cross-platform agents (Windows, Linux, macOS) enroll with device certificates, report
+  inventory and heartbeats, and run **signed, allowlisted** jobs through an elevated broker.
 - **Security policy & compliance** — seven policy categories applied and verified on endpoints, with a tri-state
   compliance engine (UNKNOWN is never counted as compliant).
-- **Remote administration** — lock, restart, local-account changes and consented remote assistance, each signed and
-  requiring a fresh passkey step-up.
+- **Remote administration** — lock, restart, sleep, wake-on-LAN, local-account changes, consented remote assistance,
+  remote screen control, MeshCentral KVM, and a live-response shell, each signed and audited.
 - **Security operations** — detection rules, alerts, notifications (in-app / email / WebSocket), CSV/PDF reports, and a
   tamper-evident audit chain anchored to external storage.
 - **Phone & Windows unlock** — a Cage Authenticator Android app pairs a biometric-bound key used to approve **Windows
@@ -37,14 +39,15 @@ Antiquarian's Cage is an enterprise **endpoint-management and workforce-security
 |---|---|---|
 | Backend API | FastAPI + SQLAlchemy 2 + Alembic, Python 3.13+ | `backend/` |
 | Frontend console + workspace | React 19 + TypeScript + Vite + Tailwind 4 | `frontend/` |
-| Windows endpoint agent + broker | Python (PyInstaller), split agent/broker | `agent/` |
+| Cross-platform agent + broker | Python (PyInstaller), split agent/broker; Windows/Linux/macOS | `agent/` |
+| Electron desktop app | Electron + embedded backend/frontend | `desktop/` |
 | Cage Authenticator app | Expo / React Native (SDK 58) | `mobile/` |
 | Windows credential provider | C++ / MSVC (COM `ICredentialProvider`) | `windows-cp/` |
-| Infra | Docker, Nginx, DB init/hardening, secret generator | `infrastructure/`, `docker-compose.yml` |
+| Infra | Docker, Nginx/Caddy, DB init/hardening, secret generator | `infrastructure/`, `docker-compose.yml` |
 
 ---
 
-## 2. Phase status (1–13)
+## 2. Phase status (1–14+)
 
 | Phase | Area | Status |
 |---|---|---|
@@ -52,7 +55,7 @@ Antiquarian's Cage is an enterprise **endpoint-management and workforce-security
 | 2 | Endpoint management (agent, device CA, mTLS, heartbeat, inventory, lifecycle) | Implemented; verified on a real Windows 11 Home machine |
 | 3 | Security policy + compliance (7 categories, signed jobs, broker) | Implemented; screen-lock apply/rollback verified live |
 | 4 | Remote administration (lock, restart, consented assistance) | Implemented; consented-assist flow verified live |
-| 5 | Identity security (passkeys, OIDC provider, app assignments) | Implemented; SSO verified live — **superseded by Phase 13 for sign-in** |
+| 5 | Identity security (passkeys, OIDC provider, app assignments) | Implemented; SSO verified live — **superseded by Phase 14 for sign-in** |
 | 6 | Security operations (alerts, notifications, reports) | Implemented; verified live on real endpoint data |
 | 7 | Hardening (DB roles/RLS, audit anchors, backup/restore, preflight) | Complete for everything verifiable off-cluster |
 | 8 | Cage Authenticator (phone pairing + signed approvals) | Implemented; APK built locally |
@@ -60,41 +63,39 @@ Antiquarian's Cage is an enterprise **endpoint-management and workforce-security
 | 10 | Windows phone unlock (credential provider + SYSTEM broker) | **Built, awaiting Windows 10/11 test-VM verification** |
 | 11 | Admin isolation (Super Admin vs scoped Admin) | Implemented; proven by tests |
 | 12 | Subscription tiers + device-slot quotas | Implemented; proven by tests |
-| 13 | **Passkey-only auth** (remove passwords + TOTP) | Implemented; backend suite green on SQLite, frontend builds clean |
+| 13 | Passkey-only auth (remove passwords + TOTP) | Superseded by Phase 14 |
+| 14 | **Password auth** (PBKDF2-HMAC-SHA256, Super-Admin provisioning, Electron app, cross-platform agent, cloud deployment) | **Current — implemented and verified** |
+| Post-14 | E2E relay, live-response shell, EDR, SIEM, SOAR, risk scoring, geolocation, themes, remote screen, MeshCentral KVM, scripts, dynamic groups, activity timeline, patches, USB logging, posture-gated SSO, sleep/WoL, endpoint deletion | Implemented |
 
 **Not done / declined:** Windows EV code-signing of agent binaries (#4) and legitimate Android APK signing (#5) are
-outstanding; Play Protect / AV-evasion (part of #5) was **declined** and will not be done. PostgreSQL test-matrix run
-and a manual browser passkey bootstrap for Phase 13 are still pending. See `04-roadmap.md` for the full detail.
+outstanding; Play Protect / AV-evasion (part of #5) was **declined** and will not be done. See `04-roadmap.md` for
+the full detail.
 
 ---
 
-## 3. Authentication: passkey-only (how it works)
+## 3. Authentication: password-based (how it works)
 
-There are no passwords and no TOTP. A passkey with user verification already combines **possession** (the authenticator)
-with a **biometric/PIN**, so it is MFA on its own. Because you cannot register a passkey without first proving who you
-are, every "set your credential" moment is a **single-use, short-lived token that drives a passkey registration
-ceremony**:
+Console sign-in uses **passwords** (PBKDF2-HMAC-SHA256, 600 000 iterations). A **Super Admin** creates organizations
+and admins, handing each new admin a **one-time temporary password** they must reset on first login. WebAuthn passkeys
+remain available as an optional per-account method for step-up and SSO/MFA.
 
 | Moment | Endpoint(s) | What happens |
 |---|---|---|
-| First-run bootstrap | `POST /auth/register` → `/auth/enroll/{options,verify}` | Creates the org + first Super Admin (`pending`), returns an enrol token, ceremony registers the first passkey and signs in |
-| Invitation | `POST /users` → emailed `/accept-invite` link → `/auth/enroll/*` | Invite link doubles as a passkey-enrol token |
-| Admin-issued recovery | `POST /users/{id}/recovery` (perm `users:manage`) → `/recover` link | Revokes the user's old passkeys, enrols a new one |
-| Break-glass | `python -m app.recover <email>` (host/DB access) | Mints a recovery link for a sole Super Admin who lost every passkey |
-| Normal sign-in | `POST /auth/passkeys/login/{options,verify}` | Usernameless; py_webauthn verifies the assertion against the stored public key |
-| Sensitive remote action | `POST /auth/step-up/options` + assertion | Fresh passkey confirmation (step-up), no session grant |
+| First-run bootstrap | `POST /auth/register` | Creates the org + first Super Admin with a password; signs in |
+| Admin creates another admin | `POST /users` with temporary password | The new admin must change the password on first login (`must_change_password`) |
+| Break-glass recovery | `python -m app.recover <email>` (host/DB access) | Resets the password for a sole Super Admin |
+| Normal sign-in | `POST /auth/login` | Email + password; PBKDF2-HMAC-SHA256 verification |
+| Sensitive remote action | `POST /auth/step-up` + password re-entry | Fresh password confirmation, no session grant |
+| Passkey sign-in (optional) | `POST /auth/passkeys/login/{options,verify}` | WebAuthn assertion for accounts that have registered a passkey |
 
-Tokens are stored hashed, single-use, consumed on success. A failed passkey assertion is rate-limited (per-IP and
-per-account via the retained `failed_login_count` / `locked_until`) and feeds the security-operations detection rules.
-Only public keys, credential IDs, sign counters and metadata are stored — biometrics never leave the authenticator.
+Failed sign-ins are rate-limited (per-IP and per-account via `failed_login_count` / `locked_until`) and feed the
+security-operations detection rules.
 
-**Recovery safety:** register a **second passkey** (a different device or a security key) right after bootstrap. The
-break-glass CLI is the last resort for a sole Super Admin; guard host access accordingly. Full detail and the OIDC
-provider are in `08-identity-and-sso.md`; recovery procedures are in `10-operations-runbook.md`.
+**Recovery safety:** the break-glass CLI resets the sole Super Admin's password; guard host access accordingly. Full
+detail and the OIDC provider are in `08-identity-and-sso.md`; recovery procedures are in `10-operations-runbook.md`.
 
-> The former phone-approval **console sign-in** (Phase 8) was removed with Phase 13. A phone is still a first-class
-> console passkey via standard WebAuthn (platform or cross-device/hybrid). Phone **pairing** is kept and now drives
-> **Windows laptop unlock only** (`12-windows-phone-unlock.md`).
+> Phone **pairing** is kept for **Windows laptop unlock only** (`12-windows-phone-unlock.md`). A phone can also serve
+> as a passkey via standard WebAuthn (platform or cross-device/hybrid).
 
 ---
 

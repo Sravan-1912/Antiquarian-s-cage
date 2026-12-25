@@ -2,16 +2,13 @@
 
 Full threat model and trust boundaries: `documentation/03-security-and-windows.md`.
 
-## Implemented controls (Phase 1)
+## Implemented controls (Phase 1 / Phase 14)
 
-* **Sign-in — passkeys only** — WebAuthn with user verification required (no passwords, no TOTP). A passkey already
-  combines possession (the authenticator) with a biometric/PIN, so it is MFA on its own. Sign-in is usernameless;
-  py_webauthn verifies the assertion against the stored public key; sign counts detect cloned authenticators.
-  There is no password hash, TOTP secret, or any shared secret to steal, phish, or reset.
-* **Passwordless onboarding & recovery** — bootstrap, invitation and admin-issued recovery each mint a single-use,
-  short-lived token that drives a passkey registration ceremony; the token is consumed on success and the account is
-  activated and signed in. Recovery revokes the user's old passkeys. A server-only break-glass CLI
-  (`python -m app.recover <email>`, needs host DB access) mints a recovery link for a sole Super Admin who lost every passkey.
+* **Sign-in — password-based** (PBKDF2-HMAC-SHA256, 600 000 iterations). A Super Admin creates organizations and
+  admins; each admin receives a **one-time temporary password** and must reset it on first login
+  (`must_change_password`). WebAuthn passkeys remain available as an optional per-account method for step-up/SSO/MFA.
+* **Onboarding & recovery** — a Super Admin creates each admin account with a temporary password. The break-glass CLI
+  (`python -m app.recover <email>`, needs host DB access) resets a sole Super Admin's password.
 * **Sessions** — 256-bit opaque tokens in `HttpOnly; SameSite=Strict; Secure` cookies; only SHA-256 hashes stored.
   Idle (30 min) and absolute (12 h) expiry; revoked on logout, passkey revocation, role change, disable, suspension.
 * **CSRF** — double-submit token (`cage_csrf` cookie ↔ `X-CSRF-Token` header, compared against a stored hash)
@@ -82,8 +79,8 @@ Each record stores `hash = SHA-256(prev_hash ‖ canonical(record))` and `mac = 
 
 * Only allowlisted actions exist (inspect, lock, restart/cancel, local account disable/enable/demote, assistance
   start/end). Each is signed, single-use, expires in 10–60 minutes and is schema-validated by server, agent and broker.
-* Restart, account changes and assistance requests require a fresh passkey confirmation (step-up assertion) from the
-  operator; failures are audited (`remote.reauth_failed`). Every action carries a reason, signed into the job and recorded in the audit log.
+* Restart, account changes and assistance requests require a **fresh password re-entry** from the operator;
+  failures are audited (`remote.reauth_failed`). Every action carries a reason, signed into the job and recorded in the audit log.
 * The broker refuses to disable or demote the last enabled local administrator.
 * Remote assistance: consent by default (only a Super Admin can change it organisation-wide, audited), a permanent
   on-screen indicator, the user can always end the session, hard expiry on both sides, no hidden capture. Screen
@@ -103,6 +100,30 @@ Each record stores `hash = SHA-256(prev_hash ‖ canonical(record))` and `mac = 
   effect immediately for userinfo. Issued ID tokens remain valid until expiry (5 minutes) — relying parties should keep
   their own sessions short or re-validate.
 * The console's post-login redirect (`next`) only accepts this IdP's own `/api/v1/oidc/authorize?…` path.
+
+## E2E encrypted relay
+
+* RDP and live-response shell tunnels use **X25519 key exchange + ChaCha20-Poly1305** symmetric encryption.
+  The operator and endpoint negotiate a shared secret; the backend relay sees only ciphertext. Even a compromised
+  relay cannot read screen content or keystrokes.
+
+## EDR and host isolation
+
+* Endpoint telemetry is collected by the agent and matched against **Sigma-style detection rules** on the backend.
+* **Host isolation** (`device.isolate` / `device.release`) drops all network connectivity except the agent channel,
+  cutting off a compromised endpoint while retaining management access. The killswitch is signed and audited.
+
+## Geolocation and location security
+
+* Tiered positioning (native GPS → Wi-Fi → IP) with VPN detection flag. Location data is stored server-side.
+* **Geo-fencing** alerts when a device leaves a defined area; **impossible-travel** detection compares consecutive
+  check-ins against plausible speeds.
+
+## MeshCentral KVM integration
+
+* MeshCentral runs as a managed subprocess on the backend for unattended KVM remote desktop.
+* Mesh agents are provisioned per device and downloaded from the backend (not bundled generically).
+* KVM sessions are authenticated through the console and require the operator to be signed in.
 
 ## Known gaps (tracked for later phases)
 

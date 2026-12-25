@@ -17,8 +17,10 @@
 | 11 Admin isolation | Super Admin unrestricted; Admin scoped to assigned users/endpoints via `owner_admin_id` + `tenant:global` | Two admins proven isolated; Super Admin sees all (pytest) |
 | 12 Subscriptions & quotas | Subscription tiers; `max_device_slots` enforced at enrollment (HTTP 402) | Quota blocks over-enrolment; Super Admin org-level unlimited |
 | 13 Passkey-only auth | Remove passwords (Argon2id) and TOTP; passkeys the only sign-in; token-driven onboarding/recovery; break-glass CLI | Full suite migrated to passkey login; passwords/TOTP columns dropped (migration 0013) |
+| 14 Password auth | Revert to password-based auth (PBKDF2-HMAC-SHA256); Super-Admin provisioning with temp-password handover; Electron desktop app; cross-network RDP relay; cross-platform agent; auto-start installers | Desktop app + cloud deployment verified |
+| Post-14 | E2E encrypted relay, live-response shell, EDR, SIEM/webhook egress, SOAR playbooks, continuous risk scoring, geolocation, theme engine, remote screen, MeshCentral KVM, scripts library, dynamic groups, activity timeline, patches, USB logging, posture-gated SSO, device sleep/WoL, endpoint deletion, cloud deployment | Features implemented and verified on real endpoints |
 
-## Status (2026-11-11)
+## Status (2026-12-25)
 
 * **Phase 1 — complete**, verified on PostgreSQL 16.
 * **Phase 2 — implemented**, verified on one real Windows 11 Home machine (see `test-log.md`). Open items before
@@ -33,7 +35,7 @@
   user-session helper launch for service mode.
 * **Phase 5 — implemented**; real SSO verified live against an independent relying party; passkeys verified by
   automated tests with a software authenticator, but a live Windows Hello registration has not been completed yet.
-  SAML not implemented. (Superseded by Phase 13: passkeys are now the *only* console sign-in.)
+  SAML not implemented. (Superseded by Phase 14: sign-in is now password-based; passkeys remain for SSO/MFA.)
 * **Phase 6 — implemented**; alert detection, email outbox delivery and reports verified live on real endpoint data.
   The agent-silence alert and the heartbeat-retention purge (previously deferred) now run in the scheduler.
 * **Phase 7 — complete** for everything verifiable on this machine: security review, audit anchoring, N+1 fixes
@@ -52,17 +54,39 @@
   scoped to assigned users/endpoints, standard users have no console. Proven by `test_admin_isolation.py`.
 * **Phase 12 — implemented**; subscription tiers and per-org device-slot quotas enforced at enrollment (HTTP 402),
   Super Admin org-level unlimited. Covered by `test_subscriptions.py`.
-* **Phase 13 — implemented**; **passkey-only authentication**. Passwords (Argon2id) and TOTP removed entirely;
-  bootstrap, invitation and admin-issued recovery each run a single-use token → passkey registration ceremony; a
-  break-glass CLI (`python -m app.recover`) recovers a sole Super Admin; sensitive remote actions use a fresh passkey
-  step-up. Migration 0013 drops the password/MFA columns. Full backend suite migrated to passkey login and last run
-  green on SQLite (93 passed, 2 skipped); frontend typecheck + build clean. PostgreSQL matrix and a manual browser
-  bootstrap still to be run.
+* **Phase 13 — superseded by Phase 14**; passkey-only authentication was implemented but replaced by password-based
+  auth in Phase 14. The passkey infrastructure remains for SSO/MFA step-up.
+* **Phase 14 — implemented (current)**; **password-based authentication** (PBKDF2-HMAC-SHA256). Super Admin creates
+  orgs and admins with one-time temporary passwords; forced reset on first login. Break-glass CLI resets passwords.
+  Electron desktop app packages backend + frontend. Cross-network RDP relay. Cross-platform agents (Windows, Linux,
+  macOS). Auto-start installers (Windows Scheduled Task + broker service, Linux systemd, macOS LaunchDaemon).
+  Desktop app supports remote-backend mode (`CAGE_REMOTE_BACKEND_URL`). Cloud deployment on Vultr VPS verified.
+* **Post-Phase 14 — implemented**:
+  - **E2E encrypted relay** (X25519 + ChaCha20-Poly1305) for RDP and shell tunnels
+  - **Live-response shell** (xterm.js console terminal, break-glass remote PowerShell/bash)
+  - **EDR telemetry** with Sigma-style detection engine
+  - **Host isolation** / network killswitch
+  - **Continuous per-endpoint risk scoring**
+  - **SIEM/webhook egress** (Slack, Teams, Discord, generic webhook)
+  - **SOAR automated-response playbooks**
+  - **Geolocation** (tiered native → Wi-Fi → IP, VPN detection, geo-fencing, impossible-travel)
+  - **Theme engine** (15 themes including Liquid Glass, Wallpaper Studio with live video)
+  - **Remote screen control** (agent-driven, any Windows edition; multi-monitor, clipboard, file transfer; Linux X11; macOS)
+  - **MeshCentral KVM** (integrated MeshCentral for unattended remote desktop; mesh agent provisioned from backend)
+  - **Scripts library** (reusable scripts, import from file, endpoint deployment)
+  - **Dynamic endpoint groups** with bulk actions
+  - **Per-endpoint activity timeline**
+  - **Patch & vulnerability status** (OS update scorecard)
+  - **USB / removable-media logging**
+  - **Posture-gated SSO** (device-trust for OIDC applications)
+  - **Device sleep, wake-on-LAN** (magic packet), faster heartbeat
+  - **Delete unenrolled endpoints** from the console (cascading cleanup)
+  - **Cloud deployment** (Docker + Caddy on VPS, edge TLS, Let's Encrypt; `ALLOW_EDGE_TLS`)
+  - **Browser-based RDP gateway** bundled with WebSocket runtime
+  - **Brand icon** and console emblem
+  - Strict **Content-Security-Policy** and CORP header hardening
 * **Remaining from the signing/hardening spec:** #4 Windows EV code signing of the agent binaries and #5 legitimate
   Android APK signing (Play Protect / AV-evasion was declined and will not be done).
-* (Historical note) Deferred to Phase 6 by design: an alert/notification when an agent *stops* reporting (offline is already computed
-  and shown; the alerting rule engine does not exist yet) and the scheduled heartbeat-retention purge job
-  (`services.devices.purge_old_heartbeats` exists, the Celery schedule does not).
 
 ## Key risks
 
@@ -77,10 +101,11 @@
 
 ## Testing requirements
 
-* **Backend (pytest)**: unit tests for WebAuthn passkey verification (real py_webauthn via a software authenticator),
-  AES-GCM crypto, CSRF, permission resolution, audit chain verification; API tests for passkey sign-in / enrolment /
-  recovery, passkey-login rate limiting, admin isolation, device quotas, RBAC denial matrix, employee JML.
+* **Backend (pytest)**: unit tests for password auth (PBKDF2-HMAC-SHA256), WebAuthn passkey verification (real
+  py_webauthn via a software authenticator), AES-GCM crypto, CSRF, permission resolution, audit chain verification;
+  API tests for password sign-in / enrolment / recovery, rate limiting, admin isolation, device quotas, RBAC denial
+  matrix, employee JML.
 * **Frontend (Vitest)**: API client CSRF injection, permission gating helpers, form validation.
-* **E2E (Playwright)**: passwordless bootstrap → passkey sign-in → create employee → RBAC denial as analyst.
+* **E2E (Playwright)**: bootstrap → password sign-in → create employee → RBAC denial as analyst.
 * **Agent**: unit tests with mocked WMI/registry; integration on Windows VM with recorded evidence.
 * **Security**: rate-limit tests, CSRF negative tests, header checks, dependency audit (`pip-audit`, `npm audit`).

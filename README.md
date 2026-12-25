@@ -1,19 +1,23 @@
 # Antiquarian's Cage
 
-Endpoint management and workforce security platform: employee identity, Windows endpoint
-administration (agent), security policy & compliance, and tamper-evident security operations.
+Endpoint management and workforce security platform: employee identity, cross-platform endpoint
+administration (Windows, Linux, macOS agents), security policy & compliance, remote desktop/screen,
+EDR, SIEM, SOAR, and tamper-evident security operations.
 
 > **New here?** Read [`documentation/00-complete-guide.md`](documentation/00-complete-guide.md) for the prose tour, or
 > [`documentation/15-architecture-and-flows.md`](documentation/15-architecture-and-flows.md) for a **diagram-first**
 > walkthrough (architecture, enrollment, the signing chain, the animated cross-network RDP relay, compliance, auto-start).
 
-> **Status:** Foundation, endpoint management, security policies + compliance, remote administration, identity
-> security, security operations, hardening, fleet overview, admin isolation and subscription/device quotas are
-> implemented. More recent work: **password authentication**, **Super-Admin organization/admin provisioning with
-> temp-password handover**, **cross-network Remote Desktop + Remote Assistance** over a relay (no VPN), a **privileged
-> broker**, **indefinite enrollment tokens**, a **cross-platform (Windows + Linux) agent**, **Windows/Linux auto-start
-> installers**, and an **Electron desktop app** + **single-service cloud deployment**. What has actually been verified
-> is in `documentation/test-log.md`; operating procedures are in `documentation/10-operations-runbook.md`.
+> **Status:** Foundation through advanced security operations are implemented: endpoint management, security
+> policies + compliance, remote administration, identity security, security operations, hardening, fleet overview,
+> admin isolation and subscription/device quotas. Built on top: **password authentication** with Super-Admin
+> provisioning, **cross-network Remote Desktop + Remote Assistance** over a relay (no VPN), a **privileged broker**,
+> **cross-platform agents** (Windows + Linux + macOS), **MeshCentral KVM** for unattended remote screen,
+> **EDR telemetry** with Sigma-style detection, **SIEM/webhook egress**, **SOAR playbooks**, **live-response shell**,
+> **E2E encrypted relay**, **geolocation** with geo-fencing and impossible-travel, **15 console themes** including
+> Liquid Glass, **device sleep/wake-on-LAN**, **endpoint deletion**, an **Electron desktop app**, and
+> **cloud deployment** (Docker + Caddy). What has actually been verified is in `documentation/test-log.md`;
+> operating procedures are in `documentation/10-operations-runbook.md`.
 >
 > **Console sign-in is password-based** (PBKDF2-HMAC-SHA256). A **Super Admin** creates organizations and admins; each
 > new admin receives a **one-time temporary password** and is forced to reset it on first login. A break-glass CLI
@@ -30,9 +34,11 @@ backend/          FastAPI + SQLAlchemy 2 + Alembic (Python 3.13+)
   app/api/        routers (thin)      app/schemas/   Pydantic models
   migrations/     Alembic migrations  tests/         pytest suite
 frontend/         React 19 + TypeScript + Vite + Tailwind 4 + shadcn-style UI + Recharts
-infrastructure/   Dockerfiles, Nginx config, DB init/hardening, secret generator
-documentation/    architecture, schema, security boundaries, Windows requirements, roadmap
-agent/            Windows endpoint agent (Python, separate from the backend) — see agent/README.md
+infrastructure/   Dockerfiles, Nginx/Caddy config, DB init/hardening, secret generator
+documentation/    architecture, schema, security boundaries, deployment, roadmap
+agent/            Cross-platform endpoint agent (Windows/Linux/macOS, Python) — see agent/README.md
+desktop/          Electron desktop app (packages backend + frontend as a Windows installer)
+mobile/           Cage Authenticator (Expo/React Native) for phone-based Windows unlock
 ```
 
 ## Phase 1 features (implemented and tested)
@@ -93,7 +99,7 @@ Details and limitations: `documentation/07-remote-administration.md`.
 | Area | What works |
 |---|---|
 | Employee accounts | Workspace invitation (Employee role), My workspace (apps + devices), suspend/reactivate, leaver revokes sessions, SSO grants and passkeys |
-| Passkeys | **The only console sign-in.** WebAuthn registration/sign-in (usernameless, user verification required, satisfies MFA), naming, removal, admin revocation, rate-limited sign-in |
+| Passkeys | WebAuthn registration/sign-in (usernameless, user verification required, satisfies MFA), naming, removal, admin revocation, rate-limited sign-in; available as an optional per-account method alongside password auth |
 | SSO (OIDC provider) | Discovery, JWKS, authorization code + mandatory PKCE, RS256 ID/access tokens, userinfo, per-app MFA step-up, exact redirect matching, assignment checks at every step, authentication events per app |
 | Applications | Register confidential/public clients, secret shown once and stored hashed, rotation, enable/disable, assignments, "verified" only after a real sign-in |
 
@@ -129,6 +135,50 @@ Details: `documentation/09-security-operations.md`.
 | Phone sign-in | _Console phone-approval sign-in was removed with the move to passkey-only._ A phone is still a first-class console passkey via standard WebAuthn (platform or cross-device/hybrid). The paired Cage Authenticator now covers Windows laptop unlock only — `documentation/12-windows-phone-unlock.md` |
 | Cage Authenticator | Expo/React Native app in `mobile/`; signed Android APK built locally (`mobile/build-android.ps1`); iOS project config ready, `.ipa` needs a Mac/EAS. Pairs a biometric-bound key for Windows laptop unlock |
 | Fleet overview | Health chip, users/devices/policies cards, platform and last-contact rings, network usage from agent byte counters |
+
+## Phases 10–12 (implemented)
+
+| Area | What works |
+|---|---|
+| Windows phone unlock | Windows credential provider + SYSTEM broker relay; approve laptop unlock from paired Cage Authenticator phone app. Built, awaiting Windows 10/11 test-VM verification |
+| Admin isolation | Super Admin unrestricted; Admin scoped to assigned users/endpoints via `owner_admin_id` + `tenant:global`; proven by tests |
+| Subscriptions & quotas | Subscription tiers, `max_device_slots` enforced at enrollment (HTTP 402); Super Admin org-level unlimited |
+
+## Phase 14 features (password auth — current)
+
+| Area | What works |
+|---|---|
+| Authentication | **Password** (PBKDF2-HMAC-SHA256) replaces the earlier passkey-only Phase 13. Super Admin creates orgs and admins; one-time **temporary password** handover with forced reset. Break-glass CLI (`python -m app.recover`). Passkeys remain available for SSO/MFA step-up |
+| Desktop app | Electron desktop app packages backend + frontend as a Windows installer; supports **remote-backend mode** (`CAGE_REMOTE_BACKEND_URL`) to connect to a shared/cloud backend |
+| Cross-network RDP | Browser-based RDP relay tunnelled over WebSocket; works across any network, no VPN. Mandatory on-screen banner (fail closed) |
+| Auto-start installers | Windows (Scheduled Task + LocalSystem broker service) and Linux (systemd) auto-start on boot |
+| Cross-platform agent | Windows, Linux (root systemd service), and macOS (LaunchDaemon) endpoint agents |
+
+Details: `documentation/14-desktop-app.md`.
+
+## Post-Phase 14 features (implemented)
+
+| Area | What works |
+|---|---|
+| E2E encrypted relay | X25519 + ChaCha20-Poly1305 zero-knowledge relay for RDP/shell tunnels; operator and backend cannot read payload |
+| Live-response shell | Console terminal (xterm.js) for break-glass remote PowerShell/bash; banner + full audit trail |
+| EDR telemetry | Sigma-style detection engine with endpoint telemetry; host isolation / network killswitch |
+| SIEM egress | Webhook/Slack/Teams/Discord alert channels for security events |
+| SOAR playbooks | Automated-response playbooks triggered by alert conditions |
+| Continuous risk scoring | Per-endpoint risk score updated in real time |
+| Geolocation | Tiered native → Wi-Fi → IP positioning with VPN detection; geo-fencing + impossible-travel detection |
+| Theme engine | 15 single-click console themes (including Liquid Glass, iOS-26 glass, dark/light variants) + Wallpaper Studio |
+| Remote screen | Agent-driven remote screen control (works on any Windows edition); multi-monitor select, clipboard sync, file transfer; Linux X11 input injection; macOS support |
+| MeshCentral KVM | Integrated MeshCentral for unattended KVM remote desktop; mesh agent provisioned and downloaded from backend |
+| Scripts library | Reusable PowerShell/bash scripts deployed to endpoints; import from file |
+| Dynamic groups | Rule-based endpoint groups with bulk actions |
+| Activity timeline | Per-endpoint activity timeline |
+| Patches & vulnerabilities | OS update scorecard per endpoint |
+| USB logging | Removable-media event logging |
+| Posture-gated SSO | Device-trust checks before granting OIDC access |
+| Device sleep/wake | Sleep, wake-on-LAN (magic packet), power off; faster heartbeat interval |
+| Delete endpoints | Delete unenrolled devices from the console (cascading cleanup) |
+| Cloud deployment | Docker + Caddy on VPS with edge TLS, Let's Encrypt; `ALLOW_EDGE_TLS` for reverse-proxy deployments |
 
 ## Local development
 
@@ -172,24 +222,24 @@ docker compose exec postgres psql -U cage_owner -d antiquarians_cage -f /dev/std
 
 The API connects as the least-privilege `cage_app` role; migrations run as `cage_owner`.
 
-## Current verification status (2026-11-06)
+## Current verification status (2026-12-25)
 
 * PostgreSQL 16.15 installed locally; dev DB `antiquarians_cage` and test DB `cage_test`, schema owned by
   `cage_owner`, API running as least-privilege `cage_app` (INSERT/SELECT only on `audit_logs`).
-* Backend: **78/78 pytest tests pass on PostgreSQL** (Phase 7: anchoring, scaling, production guards) (migrations as owner, API as `cage_app`), including the
-  append-only audit trigger test. Also passes on SQLite.
-* Frontend: typecheck, 4 Vitest tests and production build pass.
-* Agent: 39 pytest tests pass (validator, broker core, named pipe, registry rollback, remote actions, assistance
+* Backend: pytest tests pass on SQLite and PostgreSQL (migrations as owner, API as `cage_app`), including the
+  append-only audit trigger test.
+* Frontend: typecheck, Vitest tests and production build pass.
+* Agent: pytest tests pass (validator, broker core, named pipe, registry rollback, remote actions, assistance
   lifecycle, real collection on Windows 11).
 * Phase 3 chain verified live on Windows 11 Home with an **unelevated** broker (no system changes) — see test log.
-* Phase 2 verified on a real Windows 11 Home machine (enrol, heartbeat, inventory, suspend, revoke, re-enrol) —
-  details and gaps in `documentation/test-log.md`.
-* Manually verified in a browser against PostgreSQL: setup -> email verification -> sign-in -> dashboard ->
-  invite Security Analyst -> accept invite -> analyst sign-in; direct API calls as the analyst return 403 for
-  audit/users/employee-create and 200 for permitted reads; denials appear in the audit log; chain verifies.
-* **Not yet verified:** policy changes applied by an *elevated* broker, broker/agent as Windows services /
-  virtual service account, mTLS through Nginx, Docker Compose
-  stack, Redis-backed rate limiting, real SMTP delivery, Windows 10/Pro/domain-joined devices.
+* Phase 2 verified on a real Windows 11 Home machine (enrol, heartbeat, inventory, suspend, revoke, re-enrol).
+* Electron desktop app verified: backend spawn, SPA load, remote-backend mode, MeshCentral KVM connect,
+  device actions (sleep, wake-on-LAN, shutdown), endpoint deletion.
+* Cloud deployment verified on Vultr VPS (Docker + Caddy, edge TLS, Let's Encrypt).
+* MeshCentral KVM: mesh agent install, remote desktop connect verified on a real endpoint.
+* **Not yet verified:** broker/agent as Windows services / virtual service account, mTLS through Nginx,
+  Docker Compose stack, Redis-backed rate limiting, real SMTP delivery, Windows 10/Pro/domain-joined devices.
+* Full details and gaps in `documentation/test-log.md`.
 
 Run the suite against PostgreSQL:
 
