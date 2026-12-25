@@ -1,7 +1,7 @@
 import { Fragment, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Ban, KeyRound, Pencil, RotateCcw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Ban, KeyRound, Pencil, RotateCcw, Trash2, X } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, Select, Spinner, Table, Td, Th } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { useAuth } from '@/hooks/useAuth'
@@ -32,11 +32,13 @@ function Dl({ rows }: { rows: [string, React.ReactNode][] }) {
 
 export function EndpointDetailPage() {
   const { id = '' } = useParams()
+  const navigate = useNavigate()
   const { can } = useAuth()
   const qc = useQueryClient()
   const [op, setOp] = useState<Op | null>(null)
   const [reason, setReason] = useState('')
   const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [form, setForm] = useState({ display_name: '', employee_id: '', support_owner_id: '' })
 
   const device = useQuery({ queryKey: ['device', id], queryFn: () => api.get<Device>(`/devices/${id}`), refetchInterval: 30_000 })
@@ -55,6 +57,10 @@ export function EndpointDetailPage() {
       display_name: form.display_name, employee_id: form.employee_id || null, ...(can('users:read') ? { support_owner_id: form.support_owner_id || null } : {}),
     }),
     onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ['employees'] }); setEditing(false) },
+  })
+  const remove = useMutation({
+    mutationFn: () => api.del(`/devices/${id}`),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['devices'] }); navigate('/endpoints') },
   })
 
   if (device.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>
@@ -89,6 +95,7 @@ export function EndpointDetailPage() {
             {d.status === 'suspended' && <Button size="sm" variant="outline" onClick={() => setOp('reactivate')}><RotateCcw />Reactivate</Button>}
             {managed && <Button size="sm" variant="outline" onClick={() => setOp('revoke')}><KeyRound />Revoke credentials</Button>}
             {d.status !== 'unenrolled' && <Button size="sm" variant="danger" onClick={() => setOp('unenroll')}><Trash2 />Unenrol</Button>}
+            {d.status === 'unenrolled' && <Button size="sm" variant="danger" onClick={() => setDeleting(true)}><X />Delete</Button>}
           </div>
         )}
       </div>
@@ -246,6 +253,17 @@ export function EndpointDetailPage() {
           )}
           <div className="flex justify-end"><Button type="submit" loading={update.isPending}>Save</Button></div>
         </form>
+      </Dialog>
+
+      <Dialog open={deleting} onOpenChange={(o) => { if (!o) { setDeleting(false); remove.reset() } }} title="Delete endpoint" description="Permanently delete this endpoint and all its history (heartbeats, inventory, certificates, events). This cannot be undone.">
+        <div className="space-y-3">
+          {remove.error && <Alert>{describeError(remove.error)}</Alert>}
+          <p className="text-sm text-silver-400">You are about to delete <strong className="text-silver-100">{d.display_name}</strong> ({d.hostname}).</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>Delete permanently</Button>
+          </div>
+        </div>
       </Dialog>
     </div>
   )

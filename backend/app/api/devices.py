@@ -357,3 +357,13 @@ def device_action(device_id: uuid.UUID, op: Literal["suspend", "reactivate", "re
         return _out(db, devices.transition(db, d, op, body.reason, ctx.actor))
     except DeviceError as e:
         _raise(e)
+
+
+@router.delete("/devices/{device_id}", status_code=204)
+def delete_device(device_id: uuid.UUID, ctx: AuthContext = Depends(require_permission("devices:manage")),
+                  db: Session = Depends(get_db)):
+    d = _get(db, ctx, device_id)
+    try:
+        devices.delete_device(db, d, ctx.actor)
+    except DeviceError as e:
+        _raise(e)

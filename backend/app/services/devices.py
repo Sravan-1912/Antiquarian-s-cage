@@ -313,6 +313,15 @@ def transition(db: Session, device: Device, op: str, reason: str, actor: Actor) 
     return device
 
 
+def delete_device(db: Session, device: Device, actor: "Actor") -> None:
+    if device.status != "unenrolled":
+        raise DeviceError("Only unenrolled devices can be deleted", 409)
+    audit.record(db, device.organization_id, actor, "device.deleted", target_type="device",
+                 target_id=device.id, target_label=device.hostname)
+    db.delete(device)
+    db.commit()
+
+
 def _refresh_employee_enrollment(db: Session, employee_id: uuid.UUID, exclude: uuid.UUID | None = None) -> None:
     emp = db.get(Employee, employee_id)
     if emp is None:
