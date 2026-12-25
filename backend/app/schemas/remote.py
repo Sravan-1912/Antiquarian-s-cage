@@ -21,7 +21,7 @@ class NoParams(_P):
 
 
 class RestartParams(_P):
-    delay_seconds: int = Field(default=300, ge=60, le=3600)
+    delay_seconds: int = Field(default=30, ge=10, le=3600)
     message: str = Field(default="Your administrator scheduled a restart. Save your work.", max_length=200)
 
     @field_validator("message")
@@ -39,17 +39,18 @@ class AccountParams(_P):
 ACTION_SCHEMAS: dict[str, type[_P]] = {
     "device.inspect": NoParams, "device.lock": NoParams, "device.restart": RestartParams,
     "device.restart_cancel": NoParams, "device.shutdown": RestartParams, "device.logoff": NoParams,
+    "device.sleep": NoParams,
     "account.disable": AccountParams, "account.enable": AccountParams, "account.remove_admin": AccountParams,
     # Network isolation (killswitch): server_host is injected server-side so the broker keeps the agent→backend
     # channel open (otherwise the endpoint could never be released).
     "device.isolate": NoParams, "device.release": NoParams,
 }
 # Actions that change the device's availability or accounts need the operator to re-enter their password.
-SENSITIVE = {"device.restart", "device.shutdown", "device.logoff", "account.disable", "account.enable",
+SENSITIVE = {"device.restart", "device.shutdown", "device.sleep", "device.logoff", "account.disable", "account.enable",
              "account.remove_admin", "device.isolate", "device.release"}
 
 ActionName = Literal["device.inspect", "device.lock", "device.restart", "device.restart_cancel", "device.shutdown",
-                     "device.logoff", "account.disable", "account.enable", "account.remove_admin",
+                     "device.logoff", "device.sleep", "account.disable", "account.enable", "account.remove_admin",
                      "device.isolate", "device.release"]
 
 

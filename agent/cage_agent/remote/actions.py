@@ -149,6 +149,14 @@ def logoff(_: dict) -> Outcome:
     return Outcome("succeeded", f"Logged off console session {console}")
 
 
+def sleep(_: dict) -> Outcome:
+    import ctypes
+    result = ctypes.windll.powrprof.SetSuspendState(0, 1, 0)
+    if result:
+        return Outcome("succeeded", "Device entering sleep mode")
+    return Outcome("failed", "SetSuspendState returned 0 — sleep may be disabled in power settings")
+
+
 # ---------------------------------------------------------------------------------------------- accounts
 def _accounts() -> tuple[list[dict], set[str]]:
     users = run(LOCAL_USERS) or []
@@ -330,7 +338,7 @@ def release(_: dict) -> Outcome:
 
 HANDLERS = {
     "device.inspect": inspect, "device.lock": lock, "device.restart": restart, "device.restart_cancel": restart_cancel,
-    "device.shutdown": shutdown, "device.logoff": logoff,
+    "device.shutdown": shutdown, "device.logoff": logoff, "device.sleep": sleep,
     "account.disable": account_disable, "account.enable": account_enable, "account.remove_admin": account_remove_admin,
     "device.isolate": isolate, "device.release": release,
     "assist.end": close_quick_assist, "rdp.start": rdp_enable, "rdp.end": rdp_disable,

@@ -99,6 +99,16 @@ function stopBackend() {
   }
 }
 
+// --- MeshCentral URL detection -----------------------------------------------------------------
+function isMeshUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.searchParams.has("viewmode") || u.pathname.startsWith("/mesh");
+  } catch (_) {
+    return false;
+  }
+}
+
 // --- window ------------------------------------------------------------------------------------
 function createWindow(origin) {
   appOrigin = origin;
@@ -117,8 +127,20 @@ function createWindow(origin) {
   });
   Menu.setApplicationMenu(null);
 
-  // External links (http/https to other origins) open in the system browser, not inside the app.
+  // MeshCentral remote-desktop URLs open in a child Electron window (not the system browser).
+  // All other external links open in the system browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isMeshUrl(url)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          title: "Remote Desktop — Antiquarian's Cage",
+          autoHideMenuBar: true,
+          width: 1200,
+          height: 800,
+        },
+      };
+    }
     if (!url.startsWith(origin)) {
       shell.openExternal(url);
       return { action: "deny" };
@@ -140,6 +162,19 @@ if (!gotLock) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
+  });
+
+  // Accept self-signed certificates for local MeshCentral (localhost / 127.0.0.1).
+  app.on("certificate-error", (event, _wc, url, _err, _cert, callback) => {
+    try {
+      const h = new URL(url).hostname;
+      if (h === "localhost" || h === "127.0.0.1") {
+        event.preventDefault();
+        callback(true);
+        return;
+      }
+    } catch (_) { /* fall through */ }
+    callback(false);
   });
 
   app.whenReady().then(async () => {

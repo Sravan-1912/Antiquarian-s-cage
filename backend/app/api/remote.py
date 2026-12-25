@@ -69,6 +69,33 @@ def create_action(device_id: uuid.UUID, body: s.ActionRequest, ctx: AuthContext 
     return _action_out(db, job)
 
 
+@router.post("/devices/{device_id}/wake", status_code=200,
+             dependencies=[Depends(rate_limit("remote-action", 30))])
+def wake_device(device_id: uuid.UUID, ctx: AuthContext = Depends(REMOTE),
+                db: Session = Depends(get_db)):
+    device = get_device(db, ctx, device_id)
+    macs = (device.reported_mac_addresses or {}).get("addresses", [])
+    if not macs:
+        raise HTTPException(422, "No MAC address known for this device — run Inspect status while it is online first")
+    import socket
+    import struct
+    for mac_str in macs:
+        mac_bytes = bytes.fromhex(mac_str.replace(":", "").replace("-", ""))
+        magic = b"\xff" * 6 + mac_bytes * 16
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.sendto(magic, ("255.255.255.255", 9))
+    last_ip = device.last_seen_ip
+    if last_ip:
+        directed = last_ip.rsplit(".", 1)[0] + ".255"
+        mac_bytes = bytes.fromhex(macs[0].replace(":", "").replace("-", ""))
+        magic = b"\xff" * 6 + mac_bytes * 16
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.sendto(magic, (directed, 9))
+    return {"status": "sent", "mac_addresses": macs, "detail": "Wake-on-LAN magic packet sent — the device may take a moment to power on"}
+
+
 @router.get("/devices/{device_id}/actions", response_model=list[s.ActionOut])
 def list_actions(device_id: uuid.UUID, ctx: AuthContext = Depends(READ_ANY), db: Session = Depends(get_db)):
     get_device(db, ctx, device_id)

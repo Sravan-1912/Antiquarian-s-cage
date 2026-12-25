@@ -49,12 +49,13 @@ async def mesh_connect(body: MeshConnectRequest, ctx: AuthContext = Depends(REMO
     # gotonode must be the 96-hex node id, not the hostname; otherwise Connect lands on an empty device list.
     goto = meshcentral.node_id_hex(body.hostname) or body.hostname
 
+    s = get_settings()
+    mesh_base = s.meshcentral_url or f"https://localhost:{s.meshcentral_port}"
     login_cookie = meshcentral.generate_login_cookie()
     if login_cookie:
-        url = f"/mesh/?login={login_cookie}&viewmode={viewmode}&gotonode={goto}"
+        url = f"{mesh_base}/?login={login_cookie}&viewmode={viewmode}&gotonode={goto}"
     else:
-        s = get_settings()
-        url = f"https://localhost:{s.meshcentral_port}/?viewmode={viewmode}&gotonode={goto}"
+        url = f"{mesh_base}/?viewmode={viewmode}&gotonode={goto}"
 
     return MeshConnectOut(url=url, mode=body.mode)
 

@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     data_encryption_key: str = Field(min_length=40)
     audit_hmac_key: str = Field(min_length=40)
 
-    allowed_origins: list[str] = ["http://localhost:5173"]
+    allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:8080", "http://localhost:8080"]
 
     session_idle_timeout_minutes: int = 30
     session_absolute_timeout_hours: int = 12
@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     dev_outbox_dir: str = "var/outbox"
 
-    heartbeat_interval_seconds: int = 15  # base poll cadence; the agent fast-polls (≈2s) while jobs are pending
+    heartbeat_interval_seconds: int = 5  # base poll cadence; the agent fast-polls (≈2s) while jobs are pending
     offline_threshold_seconds: int = 180
     inventory_interval_seconds: int = 3600
     enrollment_token_max_minutes: int = 1440
@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     meshcentral_bin: str | None = None  # auto-detect when None
     meshcentral_admin_user: str = "cageadmin"
     meshcentral_admin_pass: str = ""  # set via MESHCENTRAL_ADMIN_PASS env var
+    meshcentral_url: str = ""  # full URL to MeshCentral for the browser (e.g. https://mesh.example.com); empty = https://localhost:<port>
 
     @field_validator("data_encryption_key", "audit_hmac_key")
     @classmethod

@@ -25,7 +25,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if request.method in UNSAFE_METHODS:
             origin = request.headers.get("origin")
             if origin and origin not in get_settings().allowed_origins:
-                return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
+                # Allow same-origin: when the SPA is served by this backend the
+                # browser's Origin header matches the backend's own host.
+                host = request.headers.get("host", "")
+                scheme = "https" if request.url.scheme == "https" else "http"
+                self_origin = f"{scheme}://{host}"
+                if origin != self_origin:
+                    return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
 
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
@@ -43,10 +49,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # Console SPA + its static assets: strict CSP as XSS defence-in-depth. script-src 'self' works because the
             # theme bootstrap is an external file (public/theme-boot.js), not inline; style-src allows inline for
             # Radix/injected styles; connect-src 'self' covers same-origin wss:// for the remote-session relay.
+            mesh_port = get_settings().meshcentral_port
+            mesh_src = f"https://localhost:{mesh_port} https://127.0.0.1:{mesh_port}"
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
-                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+                f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                f"img-src 'self' data: blob:; font-src 'self' data:; "
+                f"connect-src 'self' wss://localhost:{mesh_port} wss://127.0.0.1:{mesh_port}; "
+                f"frame-src 'self' {mesh_src}; "
+                f"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
             )
         if get_settings().cookie_secure:
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"

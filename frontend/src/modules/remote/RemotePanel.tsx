@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Headset, Lock, Monitor, Power, PowerOff, ShieldOff, Terminal, UserCheck, UserX } from 'lucide-react'
+import { Activity, Headset, Lock, Monitor, Moon, Power, PowerOff, ShieldOff, Sun, Terminal, UserCheck, UserX } from 'lucide-react'
 import { Alert, Badge, Button, Card, CardHeader, Field, Input, Spinner } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { useAuth } from '@/hooks/useAuth'
@@ -14,11 +14,11 @@ import { MeshViewer } from './MeshViewer'
 
 const LABEL: Record<string, string> = {
   'device.inspect': 'Status inspection', 'device.lock': 'Remote lock', 'device.restart': 'Remote restart',
-  'device.restart_cancel': 'Cancel restart', 'device.shutdown': 'Power off', 'device.logoff': 'Log off user',
+  'device.restart_cancel': 'Cancel restart', 'device.shutdown': 'Power off', 'device.logoff': 'Log off user', 'device.sleep': 'Sleep',
   'account.disable': 'Disable local account', 'account.enable': 'Enable local account',
   'account.remove_admin': 'Remove from Administrators', 'device.isolate': 'Network isolate', 'device.release': 'Release isolation',
 }
-const SENSITIVE = new Set<RemoteCommand>(['device.restart', 'device.shutdown', 'device.logoff', 'account.disable', 'account.enable', 'account.remove_admin', 'device.isolate', 'device.release'])
+const SENSITIVE = new Set<RemoteCommand>(['device.restart', 'device.shutdown', 'device.sleep', 'device.logoff', 'account.disable', 'account.enable', 'account.remove_admin', 'device.isolate', 'device.release'])
 const WITH_DELAY = new Set<RemoteCommand>(['device.restart', 'device.shutdown'])
 
 type Pending = { command: RemoteCommand; parameters: Record<string, unknown>; title: string; description: string; danger?: boolean; extra?: ReactNode }
@@ -45,7 +45,7 @@ export function RemotePanel({ device }: { device: Device }) {
   const [pending, setPending] = useState<Pending | null>(null)
   const [reason, setReason] = useState('')
   const [stepPw, setStepPw] = useState('')
-  const [delay, setDelay] = useState(300)
+  const [delay, setDelay] = useState(30)
   const [assistOpen, setAssistOpen] = useState(false)
   const [shellOpen, setShellOpen] = useState(false)
   const [shellElevated, setShellElevated] = useState(false)
@@ -83,8 +83,12 @@ export function RemotePanel({ device }: { device: Device }) {
   })
   const desktop = useMutation({
     mutationFn: async () => api.post<{ url: string; mode: string }>(`/meshcentral/connect`, { hostname: device.hostname, mode: 'desktop' }),
-    onSuccess: (data) => { setMeshViewerUrl(data.url) },
+    onSuccess: (data) => { window.open(data.url, '_blank') },
     onError: () => { setDesktopNotice('Could not start MeshCentral remote desktop. Is MeshCentral running?') },
+  })
+  const wake = useMutation({
+    mutationFn: async () => api.post<{ status: string; detail: string }>(`/devices/${device.id}/wake`, {}),
+    onSuccess: () => { refresh() },
   })
 
   const latestInspect = actions.data?.find((a) => a.command === 'device.inspect' && a.status === 'succeeded')
@@ -146,6 +150,8 @@ export function RemotePanel({ device }: { device: Device }) {
               <Button size="sm" variant="outline" onClick={() => ask('device.restart', { message: 'Your IT administrator scheduled a restart. Save your work.' }, 'Restart the endpoint', 'Schedules a restart with an on-screen warning. Unsaved work in open applications may be lost.', true)}><Power />Restart</Button>
               <Button size="sm" variant="ghost" onClick={() => ask('device.restart_cancel', {}, 'Cancel scheduled restart/shutdown', 'Aborts a pending restart or power-off if one is scheduled.')}><PowerOff />Cancel restart</Button>
               <Button size="sm" variant="outline" onClick={() => ask('device.shutdown', { message: 'Your IT administrator scheduled a shutdown. Save your work.' }, 'Power off the endpoint', 'Schedules a power-off with an on-screen warning. Unsaved work in open applications may be lost; the device goes offline.', true)}><PowerOff />Power off</Button>
+              <Button size="sm" variant="outline" onClick={() => ask('device.sleep', {}, 'Put endpoint to sleep', 'Puts the device into sleep mode immediately. Unsaved work is kept in memory.', true)}><Moon />Sleep</Button>
+              <Button size="sm" variant="outline" onClick={() => wake.mutate()} loading={wake.isPending} disabled={device.online} title={device.online ? 'Device is already online' : 'Send Wake-on-LAN magic packet'}><Sun />Wake up</Button>
               <Button size="sm" variant="outline" onClick={() => ask('device.logoff', {}, 'Log off the user', 'Ends the active interactive session, returning to the sign-in screen. Unsaved work in open applications may be lost.', true)}><UserX />Log off user</Button>
               <Button size="sm" onClick={() => { assist.reset(); setAssistOpen(true) }} disabled={!!open || !device.online} title={!device.online ? 'Endpoint offline' : undefined}><Headset />Remote assistance</Button>
               <Button size="sm" variant="primary" onClick={() => { setDesktopNotice(null); desktop.reset(); desktop.mutate() }} loading={desktop.isPending} disabled={!device.online} title={!device.online ? 'Endpoint offline' : 'Remote desktop via MeshCentral'}><Monitor />Connect</Button>
@@ -243,7 +249,7 @@ export function RemotePanel({ device }: { device: Device }) {
           <form onSubmit={(e: FormEvent) => { e.preventDefault(); act.mutate(pending) }} className="space-y-3">
             {act.error && <Alert>{describeError(act.error)}</Alert>}
             {WITH_DELAY.has(pending.command) && (
-              <Field label="Warning delay before restart (seconds)" htmlFor="rd"><Input id="rd" type="number" min={60} max={3600} value={delay} onChange={(e) => setDelay(Number(e.target.value))} /></Field>
+              <Field label="Warning delay before action (seconds)" htmlFor="rd"><Input id="rd" type="number" min={10} max={3600} value={delay} onChange={(e) => setDelay(Number(e.target.value))} /></Field>
             )}
             <Field label="Reason (shown in the audit log)" htmlFor="rr"><Input id="rr" required minLength={3} maxLength={500} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             {SENSITIVE.has(pending.command) && (
